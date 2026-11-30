@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLanguage } from "@/shared/hooks/useLanguage";
 import { useToast } from "@shared/components/Toaster";
@@ -94,7 +94,7 @@ const DeleteConfirmModal: React.FC<{
   isDeleting: boolean;
   isAr: boolean;
   lang: (obj: { ar: string; en: string }) => string;
-}> = ({ name, onConfirm, onCancel, isDeleting, isAr, lang }) => (
+}> = ({ name, onConfirm, onCancel, isDeleting, lang }) => (
   <div
     className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in"
     onClick={onCancel}
@@ -126,12 +126,14 @@ const DeleteConfirmModal: React.FC<{
       </p>
       <div className="flex gap-3">
         <button
+          type="button"
           onClick={onCancel}
           className="flex-1 px-4 py-3 rounded-xl text-sm font-semibold bg-surface-100 dark:bg-surface-800 text-surface-700 dark:text-surface-300 hover:bg-surface-200 dark:hover:bg-surface-700 transition-colors"
         >
           {lang(t.cancel)}
         </button>
         <button
+          type="button"
           onClick={onConfirm}
           disabled={isDeleting}
           className={cn(
@@ -204,6 +206,10 @@ export const MenuPage: React.FC = () => {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductDto | null>(null);
 
+  const pillsScrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollStart, setCanScrollStart] = useState(false);
+  const [canScrollEnd, setCanScrollEnd] = useState(false);
+
   const { store } = useStore();
 
   const { data: categoriesData, isLoading: categoriesLoading } =
@@ -222,6 +228,62 @@ export const MenuPage: React.FC = () => {
   const deleteProduct = useDeleteProduct();
 
   const isLoading = categoriesLoading || productsLoading;
+
+  const updateScrollState = useCallback(() => {
+    const el = pillsScrollRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    if (maxScroll <= 2) {
+      setCanScrollStart(false);
+      setCanScrollEnd(false);
+      return;
+    }
+    const offset = Math.abs(el.scrollLeft);
+    setCanScrollStart(offset > 2);
+    setCanScrollEnd(offset < maxScroll - 2);
+  }, []);
+
+  useEffect(() => {
+    const el = pillsScrollRef.current;
+    if (!el) return;
+
+    const rafId = requestAnimationFrame(updateScrollState);
+
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(updateScrollState);
+      observer.observe(el);
+    }
+    window.addEventListener("resize", updateScrollState);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener("resize", updateScrollState);
+    };
+  }, [updateScrollState, categories.length, isAr]);
+
+  const scrollPillsBy = (direction: "start" | "end") => {
+    const el = pillsScrollRef.current;
+    if (!el) return;
+    const step = Math.max(180, el.clientWidth * 0.6);
+    const delta =
+      direction === "end" ? (isAr ? -step : step) : isAr ? step : -step;
+    el.scrollBy({ left: delta, behavior: "smooth" });
+  };
+
+  const handleSelectCategory = (
+    categoryId: string,
+    e: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    setActiveCategory(categoryId);
+    const container = pillsScrollRef.current;
+    if (!container) return;
+    const cRect = container.getBoundingClientRect();
+    const bRect = e.currentTarget.getBoundingClientRect();
+    const delta = bRect.left + bRect.width / 2 - (cRect.left + cRect.width / 2);
+    container.scrollBy({ left: delta, behavior: "smooth" });
+  };
 
   const filteredProducts = useMemo(() => {
     let filtered = [...products];
@@ -399,14 +461,14 @@ export const MenuPage: React.FC = () => {
   return (
     <div
       className={cn(
-        "space-y-6 animate-fade-in pb-12 w-full",
+        "space-y-6 animate-fade-in pb-12 w-full min-w-0 max-w-full overflow-x-hidden",
         isAr ? "text-right" : "text-left",
       )}
       dir={isAr ? "rtl" : "ltr"}
     >
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-surface-900 dark:text-white">
             {lang(t.title)}
           </h1>
@@ -414,8 +476,9 @@ export const MenuPage: React.FC = () => {
             {lang(t.subtitle)}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-shrink-0">
           <button
+            type="button"
             onClick={() => refetch()}
             disabled={isLoading}
             className="btn btn-ghost btn-sm"
@@ -436,6 +499,7 @@ export const MenuPage: React.FC = () => {
             <span className="hidden sm:inline">{lang(t.refresh)}</span>
           </button>
           <button
+            type="button"
             onClick={() => navigate("/dashboard/menu/new")}
             className="btn btn-primary btn-sm"
           >
@@ -462,22 +526,22 @@ export const MenuPage: React.FC = () => {
         {statsCards.map((card, idx) => (
           <div
             key={idx}
-            className="bg-white dark:bg-surface-900 rounded-2xl border border-surface-200 dark:border-surface-800 p-4 shadow-sm hover:shadow-md transition-shadow"
+            className="bg-white dark:bg-surface-900 rounded-2xl border border-surface-200 dark:border-surface-800 p-4 shadow-sm hover:shadow-md transition-shadow min-w-0"
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div
                 className={cn(
-                  "w-10 h-10 rounded-xl flex items-center justify-center",
+                  "w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0",
                   card.color,
                 )}
               >
                 {card.icon}
               </div>
-              <div>
-                <p className="text-2xl font-bold text-surface-900 dark:text-surface-100">
+              <div className="min-w-0">
+                <p className="text-xl sm:text-2xl font-bold text-surface-900 dark:text-surface-100 truncate">
                   {card.value}
                 </p>
-                <p className="text-xs text-surface-500 dark:text-surface-400">
+                <p className="text-xs text-surface-500 dark:text-surface-400 truncate">
                   {card.label}
                 </p>
               </div>
@@ -487,7 +551,7 @@ export const MenuPage: React.FC = () => {
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-3 w-full min-w-0 max-w-full">
         <div className="relative w-full sm:max-w-md">
           <svg
             className={cn(
@@ -546,33 +610,137 @@ export const MenuPage: React.FC = () => {
           )}
         </div>
 
-        {/* Category Pills */}
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          <button
-            onClick={() => setActiveCategory("all")}
+        {/* Category Pills — contain:inline-size prevents stretching flex ancestors */}
+        <div
+          className="relative w-full min-w-0 max-w-full overflow-hidden"
+          style={{ contain: "inline-size" }}
+        >
+          {canScrollStart && (
+            <button
+              type="button"
+              onClick={() => scrollPillsBy("start")}
+              aria-label={isAr ? "تمرير للبداية" : "Scroll start"}
+              className={cn(
+                "flex items-center justify-center absolute top-[calc(50%-4px)] -translate-y-1/2 start-0 z-10",
+                "w-7 h-7 sm:w-8 sm:h-8 rounded-full",
+                "bg-white/90 dark:bg-surface-900/90 backdrop-blur-md",
+                "border border-surface-200 dark:border-surface-700 shadow-md",
+                "text-surface-700 dark:text-surface-200 hover:text-primary-600 dark:hover:text-primary-400",
+                "transition-all duration-200 active:scale-95",
+              )}
+            >
+              <svg
+                className={cn("w-4 h-4", isAr && "rotate-180")}
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth={2}
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M15.75 19.5 8.25 12l7.5-7.5"
+                />
+              </svg>
+            </button>
+          )}
+
+          <div
+            ref={pillsScrollRef}
+            onScroll={updateScrollState}
+            style={{ scrollbarWidth: "thin" }}
             className={cn(
-              "px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all duration-200 flex-shrink-0",
-              activeCategory === "all"
-                ? "bg-primary-600 text-white shadow-sm"
-                : "bg-surface-100 dark:bg-surface-800 text-surface-600 dark:text-surface-400 hover:bg-surface-200 dark:hover:bg-surface-700",
+              "flex items-center gap-2 w-0 min-w-full pt-1 pb-2",
+              "overflow-x-auto overscroll-x-contain scroll-smooth touch-pan-x",
+              "snap-x snap-proximity",
+              canScrollStart && "ps-9 sm:ps-10",
+              canScrollEnd && "pe-9 sm:pe-10",
             )}
           >
-            {lang(t.allCategories)} ({stats.totalItems})
-          </button>
-          {categories.map((cat) => (
             <button
-              key={cat.id}
-              onClick={() => setActiveCategory(cat.id)}
+              type="button"
+              onClick={(e) => handleSelectCategory("all", e)}
+              aria-pressed={activeCategory === "all"}
               className={cn(
-                "px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all duration-200 flex-shrink-0",
-                activeCategory === cat.id
+                "snap-start inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap transition-all duration-200 flex-shrink-0",
+                activeCategory === "all"
                   ? "bg-primary-600 text-white shadow-sm"
                   : "bg-surface-100 dark:bg-surface-800 text-surface-600 dark:text-surface-400 hover:bg-surface-200 dark:hover:bg-surface-700",
               )}
             >
-              {getCategoryDisplayName(cat, isAr)} ({cat.productsCount ?? 0})
+              <span>{lang(t.allCategories)}</span>
+              <span
+                className={cn(
+                  "text-[11px] px-1.5 py-0.5 rounded-md font-semibold",
+                  activeCategory === "all"
+                    ? "bg-white/20 text-white"
+                    : "bg-surface-200/80 dark:bg-surface-700 text-surface-600 dark:text-surface-300",
+                )}
+              >
+                {stats.totalItems}
+              </span>
             </button>
-          ))}
+
+            {categories.map((cat) => {
+              const isActive = activeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={(e) => handleSelectCategory(cat.id, e)}
+                  aria-pressed={isActive}
+                  className={cn(
+                    "snap-start inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap transition-all duration-200 flex-shrink-0",
+                    isActive
+                      ? "bg-primary-600 text-white shadow-sm"
+                      : "bg-surface-100 dark:bg-surface-800 text-surface-600 dark:text-surface-400 hover:bg-surface-200 dark:hover:bg-surface-700",
+                  )}
+                >
+                  <span>{getCategoryDisplayName(cat, isAr)}</span>
+                  <span
+                    className={cn(
+                      "text-[11px] px-1.5 py-0.5 rounded-md font-semibold",
+                      isActive
+                        ? "bg-white/20 text-white"
+                        : "bg-surface-200/80 dark:bg-surface-700 text-surface-600 dark:text-surface-300",
+                    )}
+                  >
+                    {cat.productsCount ?? 0}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {canScrollEnd && (
+            <button
+              type="button"
+              onClick={() => scrollPillsBy("end")}
+              aria-label={isAr ? "تمرير للنهاية" : "Scroll end"}
+              className={cn(
+                "flex items-center justify-center absolute top-[calc(50%-4px)] -translate-y-1/2 end-0 z-10",
+                "w-7 h-7 sm:w-8 sm:h-8 rounded-full",
+                "bg-white/90 dark:bg-surface-900/90 backdrop-blur-md",
+                "border border-surface-200 dark:border-surface-700 shadow-md",
+                "text-surface-700 dark:text-surface-200 hover:text-primary-600 dark:hover:text-primary-400",
+                "transition-all duration-200 active:scale-95",
+              )}
+            >
+              <svg
+                className={cn("w-4 h-4", isAr && "rotate-180")}
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth={2}
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="m8.25 4.5 7.5 7.5-7.5 7.5"
+                />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
 
@@ -623,6 +791,7 @@ export const MenuPage: React.FC = () => {
               : lang(t.noItemsYet)}
           </p>
           <button
+            type="button"
             onClick={() => navigate("/dashboard/menu/new")}
             className="btn btn-primary mt-5"
           >
@@ -668,7 +837,7 @@ export const MenuPage: React.FC = () => {
                 key={product.id}
                 className={cn(
                   "bg-white dark:bg-surface-900 rounded-2xl border border-surface-200 dark:border-surface-800 overflow-hidden transition-all duration-200",
-                  "hover:border-surface-300 dark:hover:border-surface-700 hover:shadow-md flex flex-col",
+                  "hover:border-surface-300 dark:hover:border-surface-700 hover:shadow-md flex flex-col min-w-0",
                   !product.isAvailable && "opacity-60",
                 )}
               >
@@ -728,9 +897,9 @@ export const MenuPage: React.FC = () => {
                 </div>
 
                 {/* Content */}
-                <div className="p-4 flex flex-col flex-1">
+                <div className="p-4 flex flex-col flex-1 min-w-0">
                   {product.categoryName && (
-                    <p className="text-[11px] font-semibold text-primary-600 dark:text-primary-400 mb-1">
+                    <p className="text-[11px] font-semibold text-primary-600 dark:text-primary-400 mb-1 truncate">
                       {product.categoryName}
                     </p>
                   )}
@@ -744,7 +913,7 @@ export const MenuPage: React.FC = () => {
                   )}
                   <div className="flex items-center gap-2 text-xs text-surface-400 dark:text-surface-500 mb-3">
                     <svg
-                      className="w-3.5 h-3.5"
+                      className="w-3.5 h-3.5 flex-shrink-0"
                       fill="none"
                       viewBox="0 0 24 24"
                       strokeWidth={1.5}
@@ -760,7 +929,7 @@ export const MenuPage: React.FC = () => {
                   </div>
                   <div className="flex-1" />
                   <div className="flex items-center justify-between pt-3 border-t border-surface-100 dark:border-surface-800">
-                    <div>
+                    <div className="min-w-0">
                       {hasDiscount ? (
                         <div className="flex items-center gap-2">
                           <span className="text-base font-bold text-surface-900 dark:text-surface-100">
@@ -776,8 +945,9 @@ export const MenuPage: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-0.5 flex-shrink-0">
                       <button
+                        type="button"
                         onClick={() => handleToggleAvailability(product)}
                         disabled={isProcessing}
                         className={cn(
@@ -848,6 +1018,7 @@ export const MenuPage: React.FC = () => {
                         )}
                       </button>
                       <button
+                        type="button"
                         onClick={() =>
                           navigate(`/dashboard/menu/${product.id}`)
                         }
@@ -869,6 +1040,7 @@ export const MenuPage: React.FC = () => {
                         </svg>
                       </button>
                       <button
+                        type="button"
                         onClick={() => setDeleteTarget(product)}
                         className="p-2 rounded-xl text-surface-400 hover:text-error-600 hover:bg-error-50 dark:hover:text-error-400 dark:hover:bg-error-500/10 transition-colors"
                         title={lang(t.delete)}
@@ -895,6 +1067,7 @@ export const MenuPage: React.FC = () => {
           })}
           {/* Add Item Card */}
           <button
+            type="button"
             onClick={() => navigate("/dashboard/menu/new")}
             className="bg-white dark:bg-surface-900 rounded-2xl border-2 border-dashed border-surface-300 dark:border-surface-700 flex flex-col items-center justify-center gap-3 min-h-[280px] cursor-pointer transition-all duration-200 hover:border-primary-400 dark:hover:border-primary-600 hover:shadow-md group"
           >

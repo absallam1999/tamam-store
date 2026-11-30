@@ -1283,6 +1283,27 @@ const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
 // Store Type Selection
 // ============================================
 
+const STORE_TYPES_PAGE_SIZE = 4;
+
+function getPaginationItems(
+  current: number,
+  total: number,
+): (number | "ellipsis")[] {
+  if (total <= 5) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const items: (number | "ellipsis")[] = [1];
+  if (current > 3) items.push("ellipsis");
+
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  for (let i = start; i <= end; i++) items.push(i);
+
+  if (current < total - 2) items.push("ellipsis");
+  items.push(total);
+  return items;
+}
+
 const StoreTypeSelectionModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
@@ -1304,8 +1325,39 @@ const StoreTypeSelectionModal: React.FC<{
 
   const addStoreType = useAddStoreType();
   const [selectedTypeId, setSelectedTypeId] = useState<string>("");
+  const [currentPage, setCurrentPage] = useState<number>(1);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(availableTypes.length / STORE_TYPES_PAGE_SIZE),
+  );
+  const safePage = Math.min(currentPage, totalPages);
+
+  const paginatedTypes = useMemo(() => {
+    const start = (safePage - 1) * STORE_TYPES_PAGE_SIZE;
+    return availableTypes.slice(start, start + STORE_TYPES_PAGE_SIZE);
+  }, [availableTypes, safePage]);
+
+  const paginationItems = useMemo(
+    () => getPaginationItems(safePage, totalPages),
+    [safePage, totalPages],
+  );
+
+  // Reset to page 1 when modal opens or category changes
+  useEffect(() => {
+    if (isOpen) setCurrentPage(1);
+  }, [isOpen, storeCategoryId]);
 
   if (!isOpen) return null;
+
+  const rangeStart =
+    availableTypes.length === 0
+      ? 0
+      : (safePage - 1) * STORE_TYPES_PAGE_SIZE + 1;
+  const rangeEnd = Math.min(
+    safePage * STORE_TYPES_PAGE_SIZE,
+    availableTypes.length,
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1447,53 +1499,177 @@ const StoreTypeSelectionModal: React.FC<{
               </p>
             </div>
           ) : (
-            <div className="space-y-2">
-              {availableTypes.map((type) => (
-                <button
-                  key={type.id}
-                  type="button"
-                  onClick={() => setSelectedTypeId(type.id)}
-                  className={cn(
-                    "w-full text-left p-4 rounded-xl border-2 transition-all duration-200",
-                    selectedTypeId === type.id
-                      ? "border-primary-500 bg-primary-50 dark:bg-primary-500/10 shadow-sm shadow-primary-500/10"
-                      : "border-surface-200 dark:border-surface-700 hover:border-primary-300 dark:hover:border-primary-700 hover:bg-surface-50 dark:hover:bg-surface-800/50",
-                    isAr ? "text-right" : "text-left",
-                  )}
-                >
-                  <div className="flex items-center gap-3">
-                    {type.iconUrl && (
-                      <img
-                        src={type.iconUrl}
-                        alt={isAr ? type.nameAr : type.nameEn}
-                        className="w-8 h-8 rounded-lg object-cover"
-                      />
+            <div className="space-y-3">
+              {/* Count summary when paginated */}
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between px-1 text-[11px] font-medium text-surface-500 dark:text-surface-400">
+                  <span>
+                    {isAr
+                      ? `عرض ${rangeStart}–${rangeEnd} من ${availableTypes.length}`
+                      : `Showing ${rangeStart}–${rangeEnd} of ${availableTypes.length}`}
+                  </span>
+                  <span>
+                    {isAr
+                      ? `صفحة ${safePage} من ${totalPages}`
+                      : `Page ${safePage} of ${totalPages}`}
+                  </span>
+                </div>
+              )}
+
+              {/* 4 types per page */}
+              <div className="space-y-2">
+                {paginatedTypes.map((type) => (
+                  <button
+                    key={type.id}
+                    type="button"
+                    onClick={() => setSelectedTypeId(type.id)}
+                    className={cn(
+                      "w-full p-3.5 rounded-xl border-2 transition-all duration-200",
+                      selectedTypeId === type.id
+                        ? "border-primary-500 bg-primary-50 dark:bg-primary-500/10 shadow-sm shadow-primary-500/10"
+                        : "border-surface-200 dark:border-surface-700 hover:border-primary-300 dark:hover:border-primary-700 hover:bg-surface-50 dark:hover:bg-surface-800/50",
+                      isAr ? "text-right" : "text-left",
                     )}
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-surface-900 dark:text-white">
-                        {isAr
-                          ? type.nameAr || type.nameEn
-                          : type.nameEn || type.nameAr}
-                      </p>
-                    </div>
-                    {selectedTypeId === type.id && (
-                      <svg
-                        className="w-5 h-5 text-primary-500 flex-shrink-0"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        strokeWidth={2.5}
-                        stroke="currentColor"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M4.5 12.75l6 6 9-13.5"
+                  >
+                    <div className="flex items-center gap-3">
+                      {type.iconUrl && (
+                        <img
+                          src={type.iconUrl}
+                          alt={isAr ? type.nameAr : type.nameEn}
+                          className="w-8 h-8 rounded-lg object-cover flex-shrink-0"
                         />
-                      </svg>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold text-surface-900 dark:text-white truncate">
+                          {isAr
+                            ? type.nameAr || type.nameEn
+                            : type.nameEn || type.nameAr}
+                        </p>
+                      </div>
+                      {selectedTypeId === type.id && (
+                        <svg
+                          className="w-5 h-5 text-primary-500 flex-shrink-0"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          strokeWidth={2.5}
+                          stroke="currentColor"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M4.5 12.75l6 6 9-13.5"
+                          />
+                        </svg>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              {/* Glassy Pagination Bar */}
+              {totalPages > 1 && (
+                <div
+                  className={cn(
+                    "flex items-center justify-between gap-2 p-1.5 rounded-2xl",
+                    "bg-surface-100/70 dark:bg-surface-800/50 backdrop-blur-xl backdrop-saturate-150",
+                    "border border-surface-200/70 dark:border-surface-700/60",
+                    "shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
+                  )}
+                  role="navigation"
+                  aria-label={isAr ? "ترقيم الصفحات" : "Pagination"}
+                >
+                  {/* Previous */}
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage === 1}
+                    aria-label={isAr ? "الصفحة السابقة" : "Previous page"}
+                    className={cn(
+                      "inline-flex items-center justify-center w-8 h-8 rounded-xl transition-all duration-200",
+                      "bg-white/80 dark:bg-surface-900/70 backdrop-blur-md",
+                      "border border-surface-200/80 dark:border-surface-700/70",
+                      "text-surface-700 dark:text-surface-200 shadow-sm",
+                      "hover:bg-white dark:hover:bg-surface-800 hover:border-primary-300 dark:hover:border-primary-600 hover:text-primary-600 dark:hover:text-primary-400",
+                      "active:scale-95 disabled:opacity-35 disabled:pointer-events-none",
+                    )}
+                  >
+                    <svg
+                      className={cn("w-4 h-4", isAr && "rotate-180")}
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      strokeWidth={2}
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M15.75 19.5 8.25 12l7.5-7.5"
+                      />
+                    </svg>
+                  </button>
+
+                  {/* Page Numbers */}
+                  <div className="flex items-center gap-1">
+                    {paginationItems.map((item, idx) =>
+                      item === "ellipsis" ? (
+                        <span
+                          key={`ellipsis-${idx}`}
+                          className="w-7 text-center text-xs font-medium text-surface-400 dark:text-surface-500 select-none"
+                        >
+                          ···
+                        </span>
+                      ) : (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => setCurrentPage(item)}
+                          aria-current={item === safePage ? "page" : undefined}
+                          className={cn(
+                            "min-w-[32px] h-8 px-2 rounded-xl text-xs font-semibold transition-all duration-200",
+                            item === safePage
+                              ? "bg-primary-600/95 dark:bg-primary-500/95 text-white shadow-md shadow-primary-500/25 ring-1 ring-white/20 scale-[1.03]"
+                              : "text-surface-600 dark:text-surface-300 hover:bg-white/70 dark:hover:bg-surface-700/60 hover:text-surface-900 dark:hover:text-white active:scale-95",
+                          )}
+                        >
+                          {item}
+                        </button>
+                      ),
                     )}
                   </div>
-                </button>
-              ))}
+
+                  {/* Next */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCurrentPage((p) => Math.min(totalPages, p + 1))
+                    }
+                    disabled={safePage === totalPages}
+                    aria-label={isAr ? "الصفحة التالية" : "Next page"}
+                    className={cn(
+                      "inline-flex items-center justify-center w-8 h-8 rounded-xl transition-all duration-200",
+                      "bg-white/80 dark:bg-surface-900/70 backdrop-blur-md",
+                      "border border-surface-200/80 dark:border-surface-700/70",
+                      "text-surface-700 dark:text-surface-200 shadow-sm",
+                      "hover:bg-white dark:hover:bg-surface-800 hover:border-primary-300 dark:hover:border-primary-600 hover:text-primary-600 dark:hover:text-primary-400",
+                      "active:scale-95 disabled:opacity-35 disabled:pointer-events-none",
+                    )}
+                  >
+                    <svg
+                      className={cn("w-4 h-4", isAr && "rotate-180")}
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      strokeWidth={2}
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="m8.25 4.5 7.5 7.5-7.5 7.5"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

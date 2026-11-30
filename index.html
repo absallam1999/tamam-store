@@ -84,7 +84,7 @@
 
     <meta
       property="og:image"
-      content="https://store.tamamapp.net/images/og-image.png"
+      content="/images/og-image.jpg"
     />
     <meta property="og:image:alt" content="Tamam Store Control Platform" />
 
@@ -102,7 +102,7 @@
 
     <meta
       name="twitter:image"
-      content="https://store.tamamapp.net/images/og-image.png"
+      content="/images/og-image.jpg"
     />
 
     <!-- ============================================
@@ -142,10 +142,6 @@
               ? storedTheme
               : "system";
 
-          /*
-           * Persist the normalized value so the application
-           * always works with a known theme preference.
-           */
           localStorage.setItem(THEME_KEY, theme);
 
           const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -161,10 +157,6 @@
 
           applyTheme();
 
-          /*
-           * React to OS theme changes only while using
-           * the System preference.
-           */
           if (theme === "system") {
             const handleSystemThemeChange = (event) => {
               root.classList.toggle("dark", event.matches);
@@ -195,10 +187,6 @@
           root.lang = language;
           root.dir = language === "ar" ? "rtl" : "ltr";
         } catch {
-          /*
-           * Safe defaults if localStorage or matchMedia
-           * is unavailable.
-           */
           document.documentElement.lang = "ar";
           document.documentElement.dir = "rtl";
         }
