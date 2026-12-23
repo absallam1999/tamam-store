@@ -309,7 +309,7 @@ export const RegisterPage: React.FC = () => {
       const payload: SubmitStoreOnboardingDto = {
         phoneNumber: formData.phoneNumber.trim(),
         ownerName: formData.fullName.trim(),
-        email: formData.email.trim() || undefined,
+        email: formData.email.trim(),
         storeNameAr: formData.brandName.trim(),
         storeNameEn: formData.brandName.trim(),
         storeDescriptionAr: same(formData.note),
