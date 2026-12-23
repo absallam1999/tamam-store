@@ -1,10 +1,15 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { storeApi } from "@/config/store.api";
 import type {
+  DeliveryMode,
+  RejectStoreOrderDto,
+  ReportPreparationDelayDto,
+  ReportStoreDeliveryIssueDto,
+  StartStoreDeliveryDto,
   StoreOrderDto,
   StoreOrderStatsDto,
-  OrderStatus,
-  UpdateOrderStatusDto,
+  StoreOrderStatus,
+  SubmitAlternativeItemDto,
 } from "@shared/types";
 
 // ═════════════════════════════════════════════════════════════════════
@@ -34,74 +39,105 @@ export type FrontendOrderStatus =
   | "delivered"
   | "cancelled";
 
+export type OrderActionKind =
+  | "accept"
+  | "start_preparation"
+  | "mark_ready"
+  | "confirm_pickup"
+  | "complete_pickup"
+  | "start_store_delivery"
+  | "complete_store_delivery";
+
 export interface NormalizedOrder extends Omit<StoreOrderDto, "status"> {
   status: FrontendOrderStatus;
+  rawStatus: StoreOrderStatus | string;
 }
 
-// ── Status translation ──────────────────
-
-const API_ORDER_STATUSES: readonly OrderStatus[] = [
-  "Pending",
+const API_STORE_ORDER_STATUSES: readonly StoreOrderStatus[] = [
+  "PendingAcceptance",
+  "AcceptanceTimeout",
+  "Rejected",
+  "AwaitingCustomerAlternativeDecision",
+  "AwaitingStoreAlternativeConfirmation",
   "Accepted",
+  "PreparationScheduled",
   "Preparing",
-  "ReadyForDriver",
-  "DriverAssigned",
+  "ReadyForPickup",
+  "AssignedToTrip",
   "PickedUp",
   "InTransit",
+  "StoreDeliveryPending",
+  "StorePreparingDispatch",
+  "StoreOutForDelivery",
   "Delivered",
+  "DeliveryFailed",
   "Cancelled",
-  "Rejected",
-  "Failed",
 ];
 
-const FRONTEND_TO_API: Record<FrontendOrderStatus, OrderStatus> = {
-  pending: "Pending",
+const FRONTEND_TO_API: Record<FrontendOrderStatus, StoreOrderStatus> = {
+  pending: "PendingAcceptance",
   accepted: "Accepted",
   preparing: "Preparing",
-  ready: "ReadyForDriver",
+  ready: "ReadyForPickup",
   picked_up: "PickedUp",
   delivered: "Delivered",
   cancelled: "Cancelled",
 };
 
-const toApiStatus = (s: string): OrderStatus => {
-  if ((API_ORDER_STATUSES as readonly string[]).includes(s)) {
-    return s as OrderStatus;
+const toApiStatus = (s: string): StoreOrderStatus => {
+  if ((API_STORE_ORDER_STATUSES as readonly string[]).includes(s)) {
+    return s as StoreOrderStatus;
   }
   if (s in FRONTEND_TO_API) {
     return FRONTEND_TO_API[s as FrontendOrderStatus];
   }
-  return "Pending";
+  if (s === "ReadyForDriver") return "ReadyForPickup";
+  if (s === "Pending") return "PendingAcceptance";
+  return "PendingAcceptance";
 };
 
 const apiToFrontendStatus = (apiStatus: string): FrontendOrderStatus => {
   const map: Record<string, FrontendOrderStatus> = {
-    Pending: "pending",
+    PendingAcceptance: "pending",
+    AwaitingCustomerAlternativeDecision: "pending",
+    AwaitingStoreAlternativeConfirmation: "pending",
     Accepted: "accepted",
+    PreparationScheduled: "accepted",
+    StoreDeliveryPending: "accepted",
     Preparing: "preparing",
-    ReadyForDriver: "ready",
-    DriverAssigned: "ready",
+    StorePreparingDispatch: "preparing",
+    ReadyForPickup: "ready",
+    AssignedToTrip: "ready",
     PickedUp: "picked_up",
     InTransit: "picked_up",
-    OutForDelivery: "picked_up",
+    StoreOutForDelivery: "picked_up",
     Delivered: "delivered",
+    AcceptanceTimeout: "cancelled",
     Rejected: "cancelled",
+    DeliveryFailed: "cancelled",
     Cancelled: "cancelled",
+    Pending: "pending",
+    ReadyForDriver: "ready",
+    DriverAssigned: "ready",
+    OutForDelivery: "picked_up",
     Failed: "cancelled",
     Placed: "pending",
-    NotAccepted: "cancelled",
-    Returned: "cancelled",
-    AwaitingConfirmation: "pending",
-    ScheduledCancelled: "cancelled",
-    ScheduledConfirmed: "accepted",
   };
   return map[apiStatus] ?? "pending";
 };
 
 function normalizeOrder(raw: StoreOrderDto): NormalizedOrder {
+  const rawStatus = raw.status ?? "PendingAcceptance";
   return {
     ...raw,
-    status: apiToFrontendStatus(raw.status ?? "Pending"),
+    hasDelayBeenReported: raw.hasDelayBeenReported === true,
+    additionalDelayMinutes:
+      typeof raw.additionalDelayMinutes === "number"
+        ? raw.additionalDelayMinutes
+        : null,
+
+    status: apiToFrontendStatus(rawStatus),
+    rawStatus,
   };
 }
 
@@ -110,7 +146,7 @@ function normalizeOrder(raw: StoreOrderDto): NormalizedOrder {
 // ═════════════════════════════════════════════════════════════════════
 
 export function useStoreOrders(filters?: {
-  status?: FrontendOrderStatus | OrderStatus;
+  status?: FrontendOrderStatus | StoreOrderStatus | string;
   page?: number;
   pageSize?: number;
 }) {
@@ -178,8 +214,29 @@ export function useAcceptOrder() {
 export function useRejectOrder() {
   const invalidate = useInvalidateOrderQueries();
   return useMutation({
-    mutationFn: ({ orderId, reason }: { orderId: string; reason?: string }) =>
-      storeApi.orders.reject(orderId, reason ?? ""),
+    mutationFn: ({
+      orderId,
+      reason,
+      dto,
+    }: {
+      orderId: string;
+      reason?: string;
+      dto?: RejectStoreOrderDto;
+    }) => storeApi.orders.reject(orderId, dto ?? reason ?? ""),
+    onSuccess: (_d, v) => invalidate(v.orderId),
+  });
+}
+
+export function useSubmitOrderAlternatives() {
+  const invalidate = useInvalidateOrderQueries();
+  return useMutation({
+    mutationFn: ({
+      orderId,
+      alternatives,
+    }: {
+      orderId: string;
+      alternatives: SubmitAlternativeItemDto[];
+    }) => storeApi.orders.submitAlternatives(orderId, alternatives),
     onSuccess: (_d, v) => invalidate(v.orderId),
   });
 }
@@ -187,30 +244,30 @@ export function useRejectOrder() {
 export function useCancelOrder() {
   const invalidate = useInvalidateOrderQueries();
   return useMutation({
-    mutationFn: ({ orderId, reason }: { orderId: string; reason: string }) =>
+    mutationFn: ({ orderId, reason }: { orderId: string; reason?: string }) =>
       storeApi.orders.cancel(orderId, reason),
     onSuccess: (_d, v) => invalidate(v.orderId),
   });
 }
 
-export function useUpdateOrderStatus() {
+export function useStartPreparation() {
+  const invalidate = useInvalidateOrderQueries();
+  return useMutation({
+    mutationFn: (orderId: string) => storeApi.orders.startPreparation(orderId),
+    onSuccess: (_d, orderId) => invalidate(orderId),
+  });
+}
+
+export function useReportPreparationDelay() {
   const invalidate = useInvalidateOrderQueries();
   return useMutation({
     mutationFn: ({
       orderId,
-      status,
-      rejectionReason,
+      dto,
     }: {
       orderId: string;
-      status: FrontendOrderStatus | OrderStatus;
-      rejectionReason?: string;
-    }) => {
-      const dto: UpdateOrderStatusDto = {
-        status: toApiStatus(status),
-        rejectionReason,
-      };
-      return storeApi.orders.setStatus(orderId, dto);
-    },
+      dto: ReportPreparationDelayDto;
+    }) => storeApi.orders.reportPreparationDelay(orderId, dto),
     onSuccess: (_d, v) => invalidate(v.orderId),
   });
 }
@@ -218,7 +275,7 @@ export function useUpdateOrderStatus() {
 export function useReadyForDriver() {
   const invalidate = useInvalidateOrderQueries();
   return useMutation({
-    mutationFn: (orderId: string) => storeApi.orders.readyForDriver(orderId),
+    mutationFn: (orderId: string) => storeApi.orders.markReady(orderId),
     onSuccess: (_d, orderId) => invalidate(orderId),
   });
 }
@@ -226,25 +283,95 @@ export function useReadyForDriver() {
 export function usePickedUpOrder() {
   const invalidate = useInvalidateOrderQueries();
   return useMutation({
-    mutationFn: (orderId: string) => storeApi.orders.pickedUp(orderId),
+    mutationFn: (orderId: string) => storeApi.orders.confirmPickup(orderId),
     onSuccess: (_d, orderId) => invalidate(orderId),
   });
 }
 
-// ═════════════════════════════════════════════════════════════════════
-// Store-own-delivery composite
-// ═════════════════════════════════════════════════════════════════════
+export function useCompletePickup() {
+  const invalidate = useInvalidateOrderQueries();
+  return useMutation({
+    mutationFn: (orderId: string) => storeApi.orders.completePickup(orderId),
+    onSuccess: (_d, orderId) => invalidate(orderId),
+  });
+}
+
+export function useStartStoreDelivery() {
+  const invalidate = useInvalidateOrderQueries();
+  return useMutation({
+    mutationFn: ({
+      orderId,
+      dto,
+    }: {
+      orderId: string;
+      dto: StartStoreDeliveryDto;
+    }) => storeApi.orders.startDelivery(orderId, dto),
+    onSuccess: (_d, v) => invalidate(v.orderId),
+  });
+}
 
 export function useCompleteStoreDelivery() {
   const invalidate = useInvalidateOrderQueries();
   return useMutation({
-    mutationFn: async (orderId: string) => {
-      await storeApi.orders.readyForDriver(orderId);
-      await storeApi.orders.outForDelivery(orderId);
-      await storeApi.orders.setStatus(orderId, {
-        status: "Delivered",
-      });
-    },
+    mutationFn: (orderId: string) => storeApi.orders.completeDelivery(orderId),
     onSuccess: (_d, orderId) => invalidate(orderId),
+  });
+}
+
+export function useReportStoreDeliveryIssue() {
+  const invalidate = useInvalidateOrderQueries();
+  return useMutation({
+    mutationFn: ({
+      orderId,
+      dto,
+    }: {
+      orderId: string;
+      dto: ReportStoreDeliveryIssueDto;
+    }) => storeApi.orders.reportDeliveryIssue(orderId, dto),
+    onSuccess: (_d, v) => invalidate(v.orderId),
+  });
+}
+
+export function useUpdateOrderStatus() {
+  const invalidate = useInvalidateOrderQueries();
+  return useMutation({
+    mutationFn: async ({
+      orderId,
+      status,
+      rejectionReason,
+      deliveryMode,
+    }: {
+      orderId: string;
+      status: FrontendOrderStatus | StoreOrderStatus | string;
+      rejectionReason?: string;
+      deliveryMode?: DeliveryMode;
+    }) => {
+      const target = toApiStatus(status);
+      switch (target) {
+        case "Accepted":
+          return storeApi.orders.accept(orderId);
+        case "Preparing":
+          return storeApi.orders.startPreparation(orderId);
+        case "ReadyForPickup":
+          return storeApi.orders.markReady(orderId);
+        case "PickedUp":
+          return storeApi.orders.confirmPickup(orderId);
+        case "StoreOutForDelivery":
+          return storeApi.orders.startDelivery(orderId, {
+            outForDeliveryImmediately: true,
+          });
+        case "Delivered":
+          return deliveryMode === "PickupFromStore"
+            ? storeApi.orders.completePickup(orderId)
+            : storeApi.orders.completeDelivery(orderId);
+        case "Rejected":
+          return storeApi.orders.reject(orderId, rejectionReason ?? "");
+        case "Cancelled":
+          return storeApi.orders.cancel(orderId, rejectionReason);
+        default:
+          throw new Error(`Unsupported status transition: ${target}`);
+      }
+    },
+    onSuccess: (_d, v) => invalidate(v.orderId),
   });
 }

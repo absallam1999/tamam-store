@@ -13,6 +13,9 @@ import {
   useDeleteProduct,
   useSetProductAvailability,
   useSetProductFeatured,
+  useSetProductDiscount,
+  useClearProductDiscount,
+  useUpsertProductHandlingProfile,
   useProductOptions,
   useCreateProductOption,
   useDeleteProductOption,
@@ -23,14 +26,25 @@ import { useStore } from "@/app/providers/StoreProvider";
 import type {
   CreateProductDto,
   UpdateProductDto,
-  ProductOptionDto,
   CreateProductOptionDto,
   CreateProductOptionValueDto,
+  TemperatureClass,
+  UpsertProductHandlingProfileDto,
 } from "@shared/types";
 
 // ============================================
 // Types
 // ============================================
+
+interface HandlingProfileForm {
+  temperatureClass: TemperatureClass;
+  preparationType: string;
+  maximumHoldingDurationMinutes: number;
+  maximumTransitDurationMinutes: number;
+  requiredStorage: string;
+  handlingInstructions: string;
+  compatibilityGroup: string;
+}
 
 interface MenuItemForm {
   nameAr: string;
@@ -43,9 +57,9 @@ interface MenuItemForm {
   isAvailable: boolean;
   isFeatured: boolean;
   preparationTimeMinutes: number;
-  sku?: string;
-  barcode?: string;
   imageUrl?: string;
+  hasHandlingProfile: boolean;
+  handlingProfile: HandlingProfileForm;
 }
 
 interface LocalOptionGroup extends CreateProductOptionDto {
@@ -69,9 +83,59 @@ const t = {
   newItem: { ar: "إضافة منتج جديد", en: "Add New Item" },
   editItem: { ar: "تعديل المنتج", en: "Edit Item" },
   backToMenu: { ar: "العودة للقائمة", en: "Back to Menu" },
+  notFound: { ar: "المنتج غير موجود", en: "Item not found" },
+  notFoundDesc: {
+    ar: "قد يكون تم حذف هذا المنتج أو أن الرابط غير صحيح.",
+    en: "This item may have been deleted or the link is invalid.",
+  },
   basicInfo: { ar: "معلومات أساسية", en: "Basic Information" },
   pricing: { ar: "التسعير", en: "Pricing" },
   options: { ar: "خيارات المنتج", en: "Product Options" },
+  handlingProfile: { ar: "ملف المناولة والتخزين", en: "Handling Profile" },
+  enableHandlingProfile: {
+    ar: "تفعيل إعدادات المناولة والتخزين الخاصة",
+    en: "Configure custom handling & storage profile",
+  },
+  temperatureClass: { ar: "تصنيف الحرارة / النوع", en: "Temperature Class" },
+  preparationType: { ar: "نوع التحضير", en: "Preparation Type" },
+  preparationTypePlaceholder: {
+    ar: "مثال: طازج عند الطلب",
+    en: "e.g. Made to order",
+  },
+  maxHoldingMinutes: {
+    ar: "أقصى مدة حفظ (دقيقة)",
+    en: "Max Holding Duration (min)",
+  },
+  maxTransitMinutes: {
+    ar: "أقصى مدة توصيل (دقيقة)",
+    en: "Max Transit Duration (min)",
+  },
+  requiredStorage: { ar: "التخزين المطلوب", en: "Required Storage" },
+  requiredStoragePlaceholder: {
+    ar: "مثال: يحفظ مبرداً 2-4°C",
+    en: "e.g. Keep chilled 2-4°C",
+  },
+  compatibilityGroup: { ar: "مجموعة التوافق", en: "Compatibility Group" },
+  compatibilityGroupPlaceholder: {
+    ar: "مثال: منتجات ساخنة",
+    en: "e.g. Hot items",
+  },
+  handlingInstructions: {
+    ar: "تعليمات المناولة",
+    en: "Handling Instructions",
+  },
+  handlingInstructionsPlaceholder: {
+    ar: "تعليمات خاصة للسائق أو التغليف...",
+    en: "Special packaging or driver instructions...",
+  },
+  holdingDurationRequired: {
+    ar: "أقصى مدة حفظ يجب أن تكون أكبر من صفر",
+    en: "Max holding duration must be greater than zero",
+  },
+  transitDurationRequired: {
+    ar: "أقصى مدة توصيل يجب أن تكون أكبر من صفر",
+    en: "Max transit duration must be greater than zero",
+  },
   settings: { ar: "الإعدادات", en: "Settings" },
   image: { ar: "صورة المنتج", en: "Product Image" },
   nameAr: { ar: "الاسم (عربي)", en: "Name (Arabic)" },
@@ -94,21 +158,28 @@ const t = {
     en: "Discounted Price (optional)",
   },
   category: { ar: "التصنيف", en: "Category" },
+  categoryLockedHint: {
+    ar: "لا يمكن تغيير التصنيف بعد إنشاء المنتج",
+    en: "Category cannot be changed after creation",
+  },
   selectCategory: { ar: "اختر التصنيف", en: "Select category" },
   preparationTime: { ar: "وقت التحضير (دقيقة)", en: "Preparation Time (min)" },
   available: { ar: "متاح للطلب", en: "Available for ordering" },
   featured: { ar: "منتج مميز", en: "Featured Product" },
-  sku: { ar: "SKU (اختياري)", en: "SKU (optional)" },
-  barcode: { ar: "باركود (اختياري)", en: "Barcode (optional)" },
   save: { ar: "حفظ", en: "Save" },
   saving: { ar: "جاري الحفظ...", en: "Saving..." },
   addItem: { ar: "إضافة المنتج", en: "Add Item" },
   saveChanges: { ar: "حفظ التغييرات", en: "Save Changes" },
   delete: { ar: "حذف", en: "Delete" },
   cancel: { ar: "إلغاء", en: "Cancel" },
-  deleteConfirm: {
+  deleteConfirmTitle: { ar: "تأكيد الحذف", en: "Confirm Delete" },
+  deleteConfirmDesc: {
     ar: "هل أنت متأكد من حذف هذا المنتج؟",
     en: "Are you sure you want to delete this item?",
+  },
+  deleteWarning: {
+    ar: "لا يمكن التراجع عن هذا الإجراء.",
+    en: "This action cannot be undone.",
   },
   nameArRequired: { ar: "الاسم العربي مطلوب", en: "Arabic name is required" },
   nameEnRequired: {
@@ -119,6 +190,14 @@ const t = {
     ar: "السعر يجب أن يكون أكبر من صفر",
     en: "Price must be greater than zero",
   },
+  discountedPricePositive: {
+    ar: "سعر الخصم يجب أن يكون أكبر من صفر",
+    en: "Discounted price must be greater than zero",
+  },
+  discountedPriceLessThanPrice: {
+    ar: "سعر الخصم يجب أن يكون أقل من السعر الأصلي",
+    en: "Discounted price must be less than the regular price",
+  },
   categoryRequired: {
     ar: "يرجى اختيار التصنيف",
     en: "Please select a category",
@@ -127,7 +206,10 @@ const t = {
     ar: "وقت التحضير مطلوب",
     en: "Preparation time is required",
   },
-  loadError: { ar: "فشل تحميل المنتج", en: "Failed to load item" },
+  validationError: {
+    ar: "يرجى مراجعة الحقول المطلوبة",
+    en: "Please fix the highlighted fields",
+  },
   addSuccess: { ar: "تم إضافة المنتج بنجاح", en: "Item added successfully" },
   updateSuccess: {
     ar: "تم تحديث المنتج بنجاح",
@@ -142,7 +224,6 @@ const t = {
     ar: "ترجمة إلى الإنجليزية",
     en: "Translate to English",
   },
-  translating: { ar: "جاري الترجمة...", en: "Translating..." },
   translateSuccessAr: {
     ar: "تمت الترجمة إلى العربية",
     en: "Translated to Arabic",
@@ -188,8 +269,8 @@ const t = {
   valuePricePlaceholder: { ar: "0.00", en: "0.00" },
   valueNameRequired: { ar: "اسم القيمة مطلوب", en: "Value name is required" },
   optionGroupNameRequired: {
-    ar: "اسم المجموعة مطلوب",
-    en: "Group name is required",
+    ar: "اسم المجموعة بالعربية والإنجليزية مطلوب",
+    en: "Group name in Arabic and English is required",
   },
   atLeastOneValue: {
     ar: "يجب إضافة قيمة واحدة على الأقل",
@@ -198,9 +279,86 @@ const t = {
   isDefault: { ar: "القيمة الافتراضية", en: "Default Value" },
 } as const;
 
+const TEMPERATURE_OPTIONS: Array<{
+  value: TemperatureClass;
+  ar: string;
+  en: string;
+}> = [
+  { value: "Ambient", ar: "درجة حرارة الغرفة (عادي)", en: "Ambient" },
+  { value: "Hot", ar: "ساخن", en: "Hot" },
+  { value: "Chilled", ar: "مبرد", en: "Chilled" },
+  { value: "Frozen", ar: "مجمد", en: "Frozen" },
+  { value: "Fragile", ar: "قابل للكسر", en: "Fragile" },
+  { value: "SpecialHandling", ar: "عناية خاصة", en: "Special Handling" },
+];
+
 // ============================================
-// Helper: Compare two option arrays deeply
+// Helpers
 // ============================================
+
+const EMPTY_HANDLING_PROFILE: HandlingProfileForm = {
+  temperatureClass: "Ambient",
+  preparationType: "",
+  maximumHoldingDurationMinutes: 30,
+  maximumTransitDurationMinutes: 30,
+  requiredStorage: "",
+  handlingInstructions: "",
+  compatibilityGroup: "",
+};
+
+const EMPTY_FORM: MenuItemForm = {
+  nameAr: "",
+  nameEn: "",
+  descriptionAr: "",
+  descriptionEn: "",
+  price: 0,
+  discountedPrice: undefined,
+  menuCategoryId: "",
+  isAvailable: true,
+  isFeatured: false,
+  preparationTimeMinutes: 15,
+  imageUrl: undefined,
+  hasHandlingProfile: false,
+  handlingProfile: { ...EMPTY_HANDLING_PROFILE },
+};
+
+const toHandlingProfileDto = (
+  hasProfile: boolean,
+  profile: HandlingProfileForm,
+): UpsertProductHandlingProfileDto | null => {
+  if (!hasProfile) return null;
+  return {
+    temperatureClass: profile.temperatureClass,
+    preparationType: profile.preparationType.trim() || null,
+    maximumHoldingDurationMinutes:
+      Number(profile.maximumHoldingDurationMinutes) || 30,
+    maximumTransitDurationMinutes:
+      Number(profile.maximumTransitDurationMinutes) || 30,
+    requiredStorage: profile.requiredStorage.trim() || null,
+    handlingInstructions: profile.handlingInstructions.trim() || null,
+    compatibilityGroup: profile.compatibilityGroup.trim() || null,
+  };
+};
+
+const areHandlingProfilesEqual = (
+  a: UpsertProductHandlingProfileDto | null | undefined,
+  b: UpsertProductHandlingProfileDto | null | undefined,
+): boolean => {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.temperatureClass === b.temperatureClass &&
+    (a.preparationType ?? null) === (b.preparationType ?? null) &&
+    Number(a.maximumHoldingDurationMinutes) ===
+      Number(b.maximumHoldingDurationMinutes) &&
+    Number(a.maximumTransitDurationMinutes) ===
+      Number(b.maximumTransitDurationMinutes) &&
+    (a.requiredStorage ?? null) === (b.requiredStorage ?? null) &&
+    (a.handlingInstructions ?? null) === (b.handlingInstructions ?? null) &&
+    (a.compatibilityGroup ?? null) === (b.compatibilityGroup ?? null)
+  );
+};
+
 const areOptionsEqual = (
   a: LocalOptionGroup[],
   b: LocalOptionGroup[],
@@ -235,8 +393,117 @@ const areOptionsEqual = (
 };
 
 // ============================================
+// Delete Confirm Modal
+// ============================================
+
+const DeleteConfirmModal: React.FC<{
+  name: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+  isDeleting: boolean;
+  isAr: boolean;
+  lang: (obj: { ar: string; en: string }) => string;
+}> = ({ name, onConfirm, onCancel, isDeleting, isAr, lang }) => {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isDeleting) {
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onCancel, isDeleting]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      dir={isAr ? "rtl" : "ltr"}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in"
+      onClick={() => !isDeleting && onCancel()}
+    >
+      <div
+        className="bg-white dark:bg-surface-900 p-6 rounded-2xl max-w-sm w-full animate-scale-in border border-surface-200 dark:border-surface-800 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-12 h-12 rounded-full bg-error-100 dark:bg-error-500/10 flex items-center justify-center mb-4 mx-auto">
+          <svg
+            className="w-6 h-6 text-error-500"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={1.5}
+            stroke="currentColor"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"
+            />
+          </svg>
+        </div>
+        <h4 className="text-lg font-semibold text-surface-900 dark:text-white mb-2 text-center">
+          {lang(t.deleteConfirmTitle)}
+        </h4>
+        <p className="text-sm text-surface-500 dark:text-surface-400 mb-6 text-center">
+          {lang(t.deleteConfirmDesc)} {name ? `"${name}"` : ""}{" "}
+          {lang(t.deleteWarning)}
+        </p>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={isDeleting}
+            className="flex-1 px-4 py-3 rounded-xl text-sm font-semibold bg-surface-100 dark:bg-surface-800 text-surface-700 dark:text-surface-300 hover:bg-surface-200 dark:hover:bg-surface-700 transition-colors disabled:opacity-50"
+          >
+            {lang(t.cancel)}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={isDeleting}
+            className={cn(
+              "flex-1 px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200",
+              "bg-error-600 text-white hover:bg-error-700 active:scale-[0.98]",
+              "dark:bg-error-500 dark:hover:bg-error-600",
+              "shadow-sm hover:shadow-md",
+              "disabled:opacity-50 disabled:cursor-not-allowed",
+              "flex items-center justify-center gap-2",
+            )}
+          >
+            {isDeleting ? (
+              <svg
+                className="w-4 h-4 animate-spin"
+                fill="none"
+                viewBox="0 0 24 24"
+              >
+                <circle
+                  className="opacity-25"
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  stroke="currentColor"
+                  strokeWidth="4"
+                />
+                <path
+                  className="opacity-75"
+                  fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                />
+              </svg>
+            ) : (
+              lang(t.delete)
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================
 // Main Component
 // ============================================
+
 export const MenuItemPage: React.FC = () => {
   const { itemId } = useParams<{ itemId: string }>();
   const navigate = useNavigate();
@@ -266,6 +533,9 @@ export const MenuItemPage: React.FC = () => {
   const deleteProduct = useDeleteProduct();
   const setAvailability = useSetProductAvailability();
   const setFeatured = useSetProductFeatured();
+  const setDiscount = useSetProductDiscount();
+  const clearDiscount = useClearProductDiscount();
+  const upsertHandlingProfile = useUpsertProductHandlingProfile();
   const setImage = useSetProductImage();
 
   const createOption = useCreateProductOption();
@@ -280,48 +550,82 @@ export const MenuItemPage: React.FC = () => {
     deleteOption.isPending ||
     setAvailability.isPending ||
     setFeatured.isPending ||
+    setDiscount.isPending ||
+    clearDiscount.isPending ||
+    upsertHandlingProfile.isPending ||
     setImage.isPending;
   const isDeleting = deleteProduct.isPending;
 
-  const [form, setForm] = useState<MenuItemForm>({
-    nameAr: "",
-    nameEn: "",
-    descriptionAr: "",
-    descriptionEn: "",
-    price: 0,
-    menuCategoryId: "",
-    isAvailable: true,
-    isFeatured: false,
-    preparationTimeMinutes: 15,
-  });
-
+  const [form, setForm] = useState<MenuItemForm>(EMPTY_FORM);
   const [options, setOptions] = useState<LocalOptionGroup[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [translatingField, setTranslatingField] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+
+  const hydratedProductIdRef = useRef<string | null>(null);
+  const hydratedOptionsIdRef = useRef<string | null>(null);
+
+  // Reset hydration tracking when route itemId changes
+  useEffect(() => {
+    hydratedProductIdRef.current = null;
+    hydratedOptionsIdRef.current = null;
+    if (isNew) {
+      setForm(EMPTY_FORM);
+      setOptions([]);
+      setErrors({});
+      setImageError(false);
+    }
+  }, [itemId, isNew]);
 
   useEffect(() => {
-    if (isEdit && existingProduct) {
+    if (
+      isEdit &&
+      existingProduct &&
+      hydratedProductIdRef.current !== existingProduct.id
+    ) {
+      hydratedProductIdRef.current = existingProduct.id;
+      const hp = existingProduct.handlingProfile;
       setForm({
         nameAr: existingProduct.nameAr || "",
         nameEn: existingProduct.nameEn || "",
         descriptionAr: existingProduct.descriptionAr || "",
         descriptionEn: existingProduct.descriptionEn || "",
         price: existingProduct.price || 0,
-        discountedPrice: existingProduct.discountedPrice,
+        discountedPrice: existingProduct.discountedPrice ?? undefined,
         menuCategoryId: existingProduct.menuCategoryId || "",
         isAvailable: existingProduct.isAvailable ?? true,
         isFeatured: existingProduct.isFeatured ?? false,
         preparationTimeMinutes: existingProduct.preparationTimeMinutes || 15,
-        sku: existingProduct.sku,
-        barcode: existingProduct.barcode,
         imageUrl: existingProduct.imageUrl,
+        hasHandlingProfile: Boolean(hp),
+        handlingProfile: hp
+          ? {
+              temperatureClass: hp.temperatureClass,
+              preparationType: hp.preparationType ?? "",
+              maximumHoldingDurationMinutes:
+                hp.maximumHoldingDurationMinutes || 30,
+              maximumTransitDurationMinutes:
+                hp.maximumTransitDurationMinutes || 30,
+              requiredStorage: hp.requiredStorage ?? "",
+              handlingInstructions: hp.handlingInstructions ?? "",
+              compatibilityGroup: hp.compatibilityGroup ?? "",
+            }
+          : { ...EMPTY_HANDLING_PROFILE },
       });
+      setImageError(false);
     }
   }, [isEdit, existingProduct]);
 
   useEffect(() => {
-    if (isEdit && existingOptions.length > 0) {
+    if (
+      isEdit &&
+      !optionsLoading &&
+      itemId &&
+      hydratedOptionsIdRef.current !== itemId
+    ) {
+      hydratedOptionsIdRef.current = itemId;
       const localOptions: LocalOptionGroup[] = existingOptions.map((group) => ({
         id: group.id,
         nameAr: group.nameAr ?? "",
@@ -339,19 +643,41 @@ export const MenuItemPage: React.FC = () => {
         })),
       }));
       setOptions(localOptions);
-    } else if (isEdit && existingOptions.length === 0) {
-      setOptions([]);
     }
-  }, [isEdit, existingOptions]);
+  }, [isEdit, optionsLoading, itemId, existingOptions]);
 
-  const updateField = (field: keyof MenuItemForm, value: any) => {
+  const clearError = (key: string) => {
+    setErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const updateField = <K extends keyof MenuItemForm>(
+    field: K,
+    value: MenuItemForm[K],
+  ) => {
     setForm((prev) => ({ ...prev, [field]: value }));
-    if (errors[field])
-      setErrors((prev) => {
-        const u = { ...prev };
-        delete u[field];
-        return u;
-      });
+    if (field === "imageUrl") {
+      setImageError(false);
+    }
+    clearError(field);
+  };
+
+  const updateHandlingField = <K extends keyof HandlingProfileForm>(
+    field: K,
+    value: HandlingProfileForm[K],
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      handlingProfile: {
+        ...prev.handlingProfile,
+        [field]: value,
+      },
+    }));
+    clearError(`handlingProfile.${field}`);
   };
 
   const addOptionGroup = () => {
@@ -380,59 +706,77 @@ export const MenuItemPage: React.FC = () => {
     setOptions((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const updateOptionGroup = (
+  const updateOptionGroup = <K extends keyof LocalOptionGroup>(
     index: number,
-    field: keyof LocalOptionGroup,
-    value: any,
+    field: K,
+    value: LocalOptionGroup[K],
   ) => {
-    setOptions((prev) => {
-      const updated = [...prev];
-      updated[index] = { ...updated[index], [field]: value };
-      return updated;
-    });
+    setOptions((prev) =>
+      prev.map((group, i) =>
+        i === index ? { ...group, [field]: value } : group,
+      ),
+    );
+    clearError(`options[${index}].name`);
   };
 
   const addOptionValue = (groupIndex: number) => {
-    setOptions((prev) => {
-      const updated = [...prev];
-      updated[groupIndex].values.push({
-        nameAr: "",
-        nameEn: "",
-        additionalPrice: 0,
-        isDefault: false,
-        displayOrder: updated[groupIndex].values.length,
-      });
-      return updated;
-    });
+    setOptions((prev) =>
+      prev.map((group, i) =>
+        i === groupIndex
+          ? {
+              ...group,
+              values: [
+                ...group.values,
+                {
+                  nameAr: "",
+                  nameEn: "",
+                  additionalPrice: 0,
+                  isDefault: false,
+                  displayOrder: group.values.length,
+                },
+              ],
+            }
+          : group,
+      ),
+    );
+    clearError(`options[${groupIndex}].values`);
   };
 
   const removeOptionValue = (groupIndex: number, valueIndex: number) => {
-    setOptions((prev) => {
-      const updated = [...prev];
-      updated[groupIndex].values = updated[groupIndex].values.filter(
-        (_, i) => i !== valueIndex,
-      );
-      return updated;
-    });
+    setOptions((prev) =>
+      prev.map((group, i) =>
+        i === groupIndex
+          ? {
+              ...group,
+              values: group.values.filter((_, vi) => vi !== valueIndex),
+            }
+          : group,
+      ),
+    );
   };
 
-  const updateOptionValue = (
+  const updateOptionValue = <K extends keyof LocalOptionValue>(
     groupIndex: number,
     valueIndex: number,
-    field: keyof LocalOptionValue,
-    value: any,
+    field: K,
+    value: LocalOptionValue[K],
   ) => {
-    setOptions((prev) => {
-      const updated = [...prev];
-      updated[groupIndex].values[valueIndex] = {
-        ...updated[groupIndex].values[valueIndex],
-        [field]: value,
-      };
-      return updated;
-    });
+    setOptions((prev) =>
+      prev.map((group, i) =>
+        i === groupIndex
+          ? {
+              ...group,
+              values: group.values.map((val, vi) =>
+                vi === valueIndex ? { ...val, [field]: value } : val,
+              ),
+            }
+          : group,
+      ),
+    );
+    clearError(`options[${groupIndex}].values[${valueIndex}].name`);
   };
 
-  // ── Image upload via the generic files endpoint ──
+  // ── Image upload via the media files endpoint ("Product" purpose) ──
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -449,7 +793,10 @@ export const MenuItemPage: React.FC = () => {
 
     setIsUploading(true);
     try {
-      const uploaded = await storeApi.files.upload(file, "product-images");
+      const uploaded = await storeApi.files.upload(file, "Product");
+      if (!uploaded.url) {
+        throw new Error(lang(t.uploadError));
+      }
       updateField("imageUrl", uploaded.url);
       toast.success(lang(t.uploadSuccess));
     } catch (err) {
@@ -502,9 +849,38 @@ export const MenuItemPage: React.FC = () => {
     if (!form.nameAr.trim()) e.nameAr = lang(t.nameArRequired);
     if (!form.nameEn.trim()) e.nameEn = lang(t.nameEnRequired);
     if (!form.price || form.price <= 0) e.price = lang(t.priceRequired);
-    if (!form.menuCategoryId) e.menuCategoryId = lang(t.categoryRequired);
-    if (form.preparationTimeMinutes <= 0)
+    if (form.discountedPrice !== undefined) {
+      if (form.discountedPrice <= 0) {
+        e.discountedPrice = lang(t.discountedPricePositive);
+      } else if (form.price > 0 && form.discountedPrice >= form.price) {
+        e.discountedPrice = lang(t.discountedPriceLessThanPrice);
+      }
+    }
+    if (isNew && !form.menuCategoryId) {
+      e.menuCategoryId = lang(t.categoryRequired);
+    }
+    if (!form.preparationTimeMinutes || form.preparationTimeMinutes <= 0) {
       e.preparationTimeMinutes = lang(t.prepTimeRequired);
+    }
+
+    if (form.hasHandlingProfile) {
+      if (
+        !form.handlingProfile.maximumHoldingDurationMinutes ||
+        form.handlingProfile.maximumHoldingDurationMinutes <= 0
+      ) {
+        e["handlingProfile.maximumHoldingDurationMinutes"] = lang(
+          t.holdingDurationRequired,
+        );
+      }
+      if (
+        !form.handlingProfile.maximumTransitDurationMinutes ||
+        form.handlingProfile.maximumTransitDurationMinutes <= 0
+      ) {
+        e["handlingProfile.maximumTransitDurationMinutes"] = lang(
+          t.transitDurationRequired,
+        );
+      }
+    }
 
     options.forEach((group, gi) => {
       const groupPrefix = `options[${gi}]`;
@@ -522,34 +898,52 @@ export const MenuItemPage: React.FC = () => {
     });
 
     setErrors(e);
-    return Object.keys(e).length === 0;
+    if (Object.keys(e).length > 0) {
+      toast.error(lang(t.validationError));
+      return false;
+    }
+    return true;
   };
 
   const handleSave = async () => {
     if (!validate()) return;
 
+    const handlingProfileDto = toHandlingProfileDto(
+      form.hasHandlingProfile,
+      form.handlingProfile,
+    );
+
     try {
       if (isNew) {
         const dto: CreateProductDto = {
           menuCategoryId: form.menuCategoryId,
-          nameAr: form.nameAr,
-          nameEn: form.nameEn,
-          descriptionAr: form.descriptionAr || undefined,
-          descriptionEn: form.descriptionEn || undefined,
+          nameAr: form.nameAr.trim(),
+          nameEn: form.nameEn.trim(),
+          descriptionAr: form.descriptionAr.trim() || undefined,
+          descriptionEn: form.descriptionEn.trim() || undefined,
           price: form.price,
+          imageUrl: form.imageUrl || undefined,
           preparationTimeMinutes: Number(form.preparationTimeMinutes) || 15,
           isAvailable: form.isAvailable,
           isFeatured: form.isFeatured,
-          sku: form.sku,
-          barcode: form.barcode,
+          ...(handlingProfileDto
+            ? { handlingProfile: handlingProfileDto }
+            : {}),
         };
 
         const created = await createProduct.mutateAsync(dto);
 
-        if (form.imageUrl) {
+        if (form.imageUrl && created.imageUrl !== form.imageUrl) {
           await setImage.mutateAsync({
             productId: created.id,
             imageUrl: form.imageUrl,
+          });
+        }
+
+        if (form.discountedPrice !== undefined && form.discountedPrice > 0) {
+          await setDiscount.mutateAsync({
+            productId: created.id,
+            discountedPrice: form.discountedPrice,
           });
         }
 
@@ -557,15 +951,15 @@ export const MenuItemPage: React.FC = () => {
           await createOption.mutateAsync({
             productId: created.id,
             dto: {
-              nameAr: group.nameAr,
-              nameEn: group.nameEn,
+              nameAr: group.nameAr.trim(),
+              nameEn: group.nameEn.trim(),
               isRequired: group.isRequired,
               isMultiple: group.isMultiple,
-              displayOrder: group.displayOrder,
+              displayOrder: Number(group.displayOrder) || 0,
               values: group.values.map((v) => ({
-                nameAr: v.nameAr,
-                nameEn: v.nameEn,
-                additionalPrice: Number(v.additionalPrice) || 0,
+                nameAr: v.nameAr.trim(),
+                nameEn: v.nameEn.trim(),
+                additionalPrice: Math.max(0, Number(v.additionalPrice) || 0),
                 isDefault: Boolean(v.isDefault),
                 displayOrder: Number(v.displayOrder) || 0,
               })),
@@ -576,25 +970,53 @@ export const MenuItemPage: React.FC = () => {
         toast.success(lang(t.addSuccess));
       } else {
         const dto: UpdateProductDto = {
-          nameAr: form.nameAr,
-          nameEn: form.nameEn,
-          descriptionAr: form.descriptionAr || undefined,
-          descriptionEn: form.descriptionEn || undefined,
+          nameAr: form.nameAr.trim(),
+          nameEn: form.nameEn.trim(),
+          descriptionAr: form.descriptionAr.trim() || undefined,
+          descriptionEn: form.descriptionEn.trim() || undefined,
           price: form.price,
+          imageUrl: form.imageUrl || undefined,
           preparationTimeMinutes: Number(form.preparationTimeMinutes) || 15,
-          sku: form.sku,
-          barcode: form.barcode,
+          handlingProfile: handlingProfileDto,
         };
 
         await updateProduct.mutateAsync({ productId: itemId!, dto });
 
-        // ◄ Persist image only if changed from the server value
+        // Persist image only if changed from the server value
         const originalImageUrl = existingProduct?.imageUrl ?? undefined;
         const nextImageUrl = form.imageUrl ?? undefined;
         if (nextImageUrl !== originalImageUrl) {
           await setImage.mutateAsync({
             productId: itemId!,
             imageUrl: nextImageUrl ?? "",
+          });
+        }
+
+        // Persist discount changes via dedicated discount endpoints
+        const originalDiscount = existingProduct?.discountedPrice ?? undefined;
+        const nextDiscount = form.discountedPrice;
+        if (nextDiscount !== originalDiscount) {
+          if (nextDiscount !== undefined && nextDiscount > 0) {
+            await setDiscount.mutateAsync({
+              productId: itemId!,
+              discountedPrice: nextDiscount,
+            });
+          } else if (originalDiscount !== undefined) {
+            await clearDiscount.mutateAsync(itemId!);
+          }
+        }
+
+        // Sync handling profile via dedicated endpoint if enabled and modified
+        if (
+          handlingProfileDto &&
+          !areHandlingProfilesEqual(
+            existingProduct?.handlingProfile,
+            handlingProfileDto,
+          )
+        ) {
+          await upsertHandlingProfile.mutateAsync({
+            productId: itemId!,
+            dto: handlingProfileDto,
           });
         }
 
@@ -643,15 +1065,15 @@ export const MenuItemPage: React.FC = () => {
             await createOption.mutateAsync({
               productId: itemId!,
               dto: {
-                nameAr: group.nameAr,
-                nameEn: group.nameEn,
+                nameAr: group.nameAr.trim(),
+                nameEn: group.nameEn.trim(),
                 isRequired: group.isRequired,
                 isMultiple: group.isMultiple,
-                displayOrder: group.displayOrder,
+                displayOrder: Number(group.displayOrder) || 0,
                 values: group.values.map((v) => ({
-                  nameAr: v.nameAr,
-                  nameEn: v.nameEn,
-                  additionalPrice: Number(v.additionalPrice) || 0,
+                  nameAr: v.nameAr.trim(),
+                  nameEn: v.nameEn.trim(),
+                  additionalPrice: Math.max(0, Number(v.additionalPrice) || 0),
                   isDefault: Boolean(v.isDefault),
                   displayOrder: Number(v.displayOrder) || 0,
                 })),
@@ -670,10 +1092,10 @@ export const MenuItemPage: React.FC = () => {
   };
 
   const handleDelete = async () => {
-    if (!window.confirm(lang(t.deleteConfirm))) return;
     try {
       await deleteProduct.mutateAsync(itemId!);
       toast.success(lang(t.deleteSuccess));
+      setShowDeleteModal(false);
       navigate("/dashboard/menu");
     } catch (err) {
       const message = err instanceof Error ? err.message : lang(t.deleteError);
@@ -708,7 +1130,6 @@ export const MenuItemPage: React.FC = () => {
     if (!hasSource || hasSource.length < 2) return null;
 
     const isBusy = translatingField === field;
-    const isSourceRTL = isAr;
 
     return (
       <button
@@ -723,7 +1144,7 @@ export const MenuItemPage: React.FC = () => {
           "hover:bg-primary-100 dark:hover:bg-primary-500/20 active:scale-[0.95]",
           "disabled:opacity-50 disabled:cursor-not-allowed shadow-sm",
           "focus:outline-none focus:ring-2 focus:ring-primary-500/50",
-          isSourceRTL ? "left-2" : "right-2",
+          isAr ? "left-2" : "right-2",
         )}
         title={isAr ? lang(t.translateToEnglish) : lang(t.translateToArabic)}
       >
@@ -782,10 +1203,35 @@ export const MenuItemPage: React.FC = () => {
     );
   }
 
+  if (isEdit && !existingProduct) {
+    return (
+      <div
+        className="max-w-3xl mx-auto py-20 text-center space-y-4 animate-fade-in"
+        dir={isAr ? "rtl" : "ltr"}
+      >
+        <h2 className="text-xl font-bold text-surface-900 dark:text-white">
+          {lang(t.notFound)}
+        </h2>
+        <p className="text-sm text-surface-500 dark:text-surface-400">
+          {lang(t.notFoundDesc)}
+        </p>
+        <Link
+          to="/dashboard/menu"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-primary-600 text-white hover:bg-primary-700 transition-colors"
+        >
+          {lang(t.backToMenu)}
+        </Link>
+      </div>
+    );
+  }
+
+  const productDisplayName =
+    (isAr ? form.nameAr : form.nameEn) || form.nameEn || form.nameAr;
+
   return (
     <div
       className={cn(
-        "space-y-6 animate-fade-in max-w-3xl mx-auto pb-12",
+        "w-full max-w-4xl mx-auto min-w-0 overflow-x-clip space-y-6 animate-fade-in pb-12",
         isAr ? "text-right" : "text-left",
       )}
       dir={isAr ? "rtl" : "ltr"}
@@ -794,6 +1240,7 @@ export const MenuItemPage: React.FC = () => {
       <div className="flex items-center gap-4">
         <Link
           to="/dashboard/menu"
+          aria-label={lang(t.backToMenu)}
           className="p-2 rounded-xl text-surface-400 hover:text-surface-600 dark:hover:text-surface-300 hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors"
         >
           <svg
@@ -821,8 +1268,9 @@ export const MenuItemPage: React.FC = () => {
         </div>
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || isUploading}
             className={cn(
               "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200",
               "bg-primary-600 text-white hover:bg-primary-700 active:scale-[0.98]",
@@ -876,37 +1324,16 @@ export const MenuItemPage: React.FC = () => {
           </button>
           {isEdit && (
             <button
-              onClick={handleDelete}
-              disabled={isDeleting}
+              type="button"
+              onClick={() => setShowDeleteModal(true)}
+              disabled={isDeleting || isSaving}
               className={cn(
                 "px-4 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200",
                 "bg-red-500 text-white hover:bg-red-600 dark:bg-red-600 dark:hover:bg-red-700",
                 "active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed",
               )}
             >
-              {isDeleting ? (
-                <svg
-                  className="w-4 h-4 animate-spin"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  />
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                  />
-                </svg>
-              ) : (
-                lang(t.delete)
-              )}
+              {lang(t.delete)}
             </button>
           )}
         </div>
@@ -944,7 +1371,7 @@ export const MenuItemPage: React.FC = () => {
                 {lang(t.image)}
               </label>
               <div className="relative aspect-square rounded-2xl bg-surface-100 dark:bg-surface-800 overflow-hidden group">
-                {form.imageUrl ? (
+                {form.imageUrl && !imageError ? (
                   <>
                     <img
                       src={getProductImage(
@@ -952,18 +1379,17 @@ export const MenuItemPage: React.FC = () => {
                         store?.id,
                         "medium",
                       )}
-                      alt="Product"
+                      alt={productDisplayName || "Product"}
                       className="w-full h-full object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = "none";
-                      }}
+                      onError={() => setImageError(true)}
                     />
                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100">
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="p-2 rounded-xl bg-white/90 text-surface-700 hover:bg-white transition-colors"
+                        aria-label={lang(t.changeImage)}
                         title={lang(t.changeImage)}
+                        className="p-2 rounded-xl bg-white/90 text-surface-700 hover:bg-white transition-colors"
                       >
                         <svg
                           className="w-4 h-4"
@@ -987,8 +1413,9 @@ export const MenuItemPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleRemoveImage}
-                        className="p-2 rounded-xl bg-white/90 text-error-500 hover:bg-white transition-colors"
+                        aria-label={lang(t.removeImage)}
                         title={lang(t.removeImage)}
+                        className="p-2 rounded-xl bg-white/90 text-error-500 hover:bg-white transition-colors"
                       >
                         <svg
                           className="w-4 h-4"
@@ -1161,6 +1588,7 @@ export const MenuItemPage: React.FC = () => {
                   </div>
                 </>
               )}
+
               {isAr ? (
                 <>
                   <div>
@@ -1294,7 +1722,14 @@ export const MenuItemPage: React.FC = () => {
               <input
                 type="number"
                 value={form.price || ""}
-                onChange={(e) => updateField("price", Number(e.target.value))}
+                onChange={(e) =>
+                  updateField(
+                    "price",
+                    e.target.value === ""
+                      ? 0
+                      : Math.max(0, Number(e.target.value)),
+                  )
+                }
                 min="0"
                 step="0.01"
                 className={inputClasses(!!errors.price)}
@@ -1313,18 +1748,25 @@ export const MenuItemPage: React.FC = () => {
               </label>
               <input
                 type="number"
-                value={form.discountedPrice || ""}
+                value={form.discountedPrice ?? ""}
                 onChange={(e) =>
                   updateField(
                     "discountedPrice",
-                    e.target.value ? Number(e.target.value) : undefined,
+                    e.target.value === ""
+                      ? undefined
+                      : Math.max(0, Number(e.target.value)),
                   )
                 }
                 min="0"
                 step="0.01"
-                className={inputClasses(false)}
+                className={inputClasses(!!errors.discountedPrice)}
                 placeholder="0.00"
               />
+              {errors.discountedPrice && (
+                <p className="text-xs text-error-500 mt-1">
+                  {errors.discountedPrice}
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -1411,12 +1853,13 @@ export const MenuItemPage: React.FC = () => {
             ) : (
               <div className="space-y-6">
                 {options.map((group, groupIndex) => {
-                  const groupErrors =
-                    errors[`options[${groupIndex}].name`] ||
+                  const groupNameError = errors[`options[${groupIndex}].name`];
+                  const groupValuesError =
                     errors[`options[${groupIndex}].values`];
+
                   return (
                     <div
-                      key={groupIndex}
+                      key={group.id ?? `new-group-${groupIndex}`}
                       className="group-option bg-surface-50/50 dark:bg-surface-800/30 border border-surface-200 dark:border-surface-700 rounded-2xl overflow-hidden transition-all duration-200 hover:border-success-200 dark:hover:border-success-800"
                     >
                       <div className="flex items-center justify-between gap-4 px-5 py-4 bg-white/50 dark:bg-surface-800/50 border-b border-surface-100 dark:border-surface-800">
@@ -1425,7 +1868,8 @@ export const MenuItemPage: React.FC = () => {
                             {groupIndex + 1}
                           </span>
                           <h4 className="text-sm font-semibold text-surface-700 dark:text-surface-300">
-                            {group.nameAr ||
+                            {(isAr ? group.nameAr : group.nameEn) ||
+                              group.nameAr ||
                               group.nameEn ||
                               lang(t.optionGroupName)}
                           </h4>
@@ -1453,53 +1897,64 @@ export const MenuItemPage: React.FC = () => {
                       </div>
 
                       <div className="p-5 space-y-5">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
-                              {lang(t.nameAr)}{" "}
-                              <span className="text-error-500">*</span>
-                            </label>
-                            <input
-                              type="text"
-                              value={group.nameAr}
-                              onChange={(e) =>
-                                updateOptionGroup(
-                                  groupIndex,
-                                  "nameAr",
-                                  e.target.value,
-                                )
-                              }
-                              className={cn(
-                                inputClasses(!!groupErrors),
-                                "text-right placeholder:text-surface-300 dark:placeholder:text-surface-600",
-                              )}
-                              placeholder={lang(t.optionNameArPlaceholder)}
-                              dir="rtl"
-                            />
+                        <div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
+                                {lang(t.nameAr)}{" "}
+                                <span className="text-error-500">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                value={group.nameAr}
+                                onChange={(e) =>
+                                  updateOptionGroup(
+                                    groupIndex,
+                                    "nameAr",
+                                    e.target.value,
+                                  )
+                                }
+                                className={cn(
+                                  inputClasses(
+                                    !!groupNameError && !group.nameAr.trim(),
+                                  ),
+                                  "text-right placeholder:text-surface-300 dark:placeholder:text-surface-600",
+                                )}
+                                placeholder={lang(t.optionNameArPlaceholder)}
+                                dir="rtl"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
+                                {lang(t.nameEn)}{" "}
+                                <span className="text-error-500">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                value={group.nameEn}
+                                onChange={(e) =>
+                                  updateOptionGroup(
+                                    groupIndex,
+                                    "nameEn",
+                                    e.target.value,
+                                  )
+                                }
+                                className={cn(
+                                  inputClasses(
+                                    !!groupNameError && !group.nameEn.trim(),
+                                  ),
+                                  "text-left placeholder:text-surface-300 dark:placeholder:text-surface-600",
+                                )}
+                                placeholder={lang(t.optionNameEnPlaceholder)}
+                                dir="ltr"
+                              />
+                            </div>
                           </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
-                              {lang(t.nameEn)}{" "}
-                              <span className="text-error-500">*</span>
-                            </label>
-                            <input
-                              type="text"
-                              value={group.nameEn}
-                              onChange={(e) =>
-                                updateOptionGroup(
-                                  groupIndex,
-                                  "nameEn",
-                                  e.target.value,
-                                )
-                              }
-                              className={cn(
-                                inputClasses(!!groupErrors),
-                                "text-left placeholder:text-surface-300 dark:placeholder:text-surface-600",
-                              )}
-                              placeholder={lang(t.optionNameEnPlaceholder)}
-                              dir="ltr"
-                            />
-                          </div>
+                          {groupNameError && (
+                            <p className="text-xs text-error-500 mt-1.5">
+                              {groupNameError}
+                            </p>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-4 pt-1">
@@ -1587,7 +2042,7 @@ export const MenuItemPage: React.FC = () => {
                             </span>
                           </label>
 
-                          <div className="flex items-center gap-2 ml-auto">
+                          <div className="flex items-center gap-2 ms-auto">
                             <label className="text-xs text-surface-500 dark:text-surface-400">
                               {lang(t.displayOrder)}
                             </label>
@@ -1598,7 +2053,7 @@ export const MenuItemPage: React.FC = () => {
                                 updateOptionGroup(
                                   groupIndex,
                                   "displayOrder",
-                                  Number(e.target.value),
+                                  Math.max(0, Number(e.target.value) || 0),
                                 )
                               }
                               className="w-16 px-2 py-1.5 rounded-lg border border-surface-200 dark:border-surface-700 bg-white dark:bg-surface-800 text-sm text-surface-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-success-500/20 focus:border-success-400 transition-all"
@@ -1611,7 +2066,7 @@ export const MenuItemPage: React.FC = () => {
                           <div className="flex items-center justify-between">
                             <h5 className="text-sm font-medium text-surface-700 dark:text-surface-300">
                               {lang(t.values)}
-                              <span className="ml-2 text-xs font-normal text-surface-400 dark:text-surface-500">
+                              <span className="ms-2 text-xs font-normal text-surface-400 dark:text-surface-500">
                                 ({group.values.length})
                               </span>
                             </h5>
@@ -1645,195 +2100,219 @@ export const MenuItemPage: React.FC = () => {
                             </div>
                           ) : (
                             <div className="space-y-3">
-                              {group.values.map((value, valueIndex) => (
-                                <div
-                                  key={valueIndex}
-                                  className="flex flex-wrap items-center gap-3 p-4 bg-white dark:bg-surface-800/50 rounded-xl border border-surface-200 dark:border-surface-700 hover:border-success-200 dark:hover:border-success-800 transition-all duration-200"
-                                >
-                                  <div className="flex-1 min-w-[100px]">
-                                    <label className="block text-[10px] font-medium text-surface-500 dark:text-surface-400 mb-0.5 uppercase tracking-wider">
-                                      {lang(t.valueNameAr)}
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={value.nameAr}
-                                      onChange={(e) =>
-                                        updateOptionValue(
-                                          groupIndex,
-                                          valueIndex,
-                                          "nameAr",
-                                          e.target.value,
-                                        )
-                                      }
-                                      className={cn(
-                                        inputClasses(
-                                          !!errors[
-                                            `options[${groupIndex}].values[${valueIndex}].name`
-                                          ],
-                                        ),
-                                        "py-1.5 px-3 text-sm text-right",
-                                      )}
-                                      placeholder={lang(
-                                        t.valueNameArPlaceholder,
-                                      )}
-                                      dir="rtl"
-                                    />
-                                  </div>
+                              {group.values.map((value, valueIndex) => {
+                                const valueError =
+                                  errors[
+                                    `options[${groupIndex}].values[${valueIndex}].name`
+                                  ];
 
-                                  <div className="flex-1 min-w-[100px]">
-                                    <label className="block text-[10px] font-medium text-surface-500 dark:text-surface-400 mb-0.5 uppercase tracking-wider">
-                                      {lang(t.valueNameEn)}
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={value.nameEn}
-                                      onChange={(e) =>
-                                        updateOptionValue(
-                                          groupIndex,
-                                          valueIndex,
-                                          "nameEn",
-                                          e.target.value,
-                                        )
-                                      }
-                                      className={cn(
-                                        inputClasses(
-                                          !!errors[
-                                            `options[${groupIndex}].values[${valueIndex}].name`
-                                          ],
-                                        ),
-                                        "py-1.5 px-3 text-sm text-left",
-                                      )}
-                                      placeholder={lang(
-                                        t.valueNameEnPlaceholder,
-                                      )}
-                                      dir="ltr"
-                                    />
-                                  </div>
+                                return (
+                                  <div
+                                    key={value.id ?? `new-val-${valueIndex}`}
+                                    className="p-4 bg-white dark:bg-surface-800/50 rounded-xl border border-surface-200 dark:border-surface-700 hover:border-success-200 dark:hover:border-success-800 transition-all duration-200"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-3">
+                                      <div className="flex-1 min-w-[100px]">
+                                        <label className="block text-[10px] font-medium text-surface-500 dark:text-surface-400 mb-0.5 uppercase tracking-wider">
+                                          {lang(t.valueNameAr)}
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={value.nameAr}
+                                          onChange={(e) =>
+                                            updateOptionValue(
+                                              groupIndex,
+                                              valueIndex,
+                                              "nameAr",
+                                              e.target.value,
+                                            )
+                                          }
+                                          className={cn(
+                                            inputClasses(
+                                              !!valueError &&
+                                                !value.nameAr.trim(),
+                                            ),
+                                            "py-1.5 px-3 text-sm text-right",
+                                          )}
+                                          placeholder={lang(
+                                            t.valueNameArPlaceholder,
+                                          )}
+                                          dir="rtl"
+                                        />
+                                      </div>
 
-                                  <div className="w-24">
-                                    <label className="block text-[10px] font-medium text-surface-500 dark:text-surface-400 mb-0.5 uppercase tracking-wider">
-                                      {lang(t.valueAdditionalPrice)}
-                                    </label>
-                                    <input
-                                      type="number"
-                                      value={value.additionalPrice || ""}
-                                      onChange={(e) =>
-                                        updateOptionValue(
-                                          groupIndex,
-                                          valueIndex,
-                                          "additionalPrice",
-                                          Number(e.target.value),
-                                        )
-                                      }
-                                      min="0"
-                                      step="0.01"
-                                      className={cn(
-                                        inputClasses(false),
-                                        "py-1.5 px-3 text-sm",
-                                      )}
-                                      placeholder={lang(
-                                        t.valuePricePlaceholder,
-                                      )}
-                                    />
-                                  </div>
+                                      <div className="flex-1 min-w-[100px]">
+                                        <label className="block text-[10px] font-medium text-surface-500 dark:text-surface-400 mb-0.5 uppercase tracking-wider">
+                                          {lang(t.valueNameEn)}
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={value.nameEn}
+                                          onChange={(e) =>
+                                            updateOptionValue(
+                                              groupIndex,
+                                              valueIndex,
+                                              "nameEn",
+                                              e.target.value,
+                                            )
+                                          }
+                                          className={cn(
+                                            inputClasses(
+                                              !!valueError &&
+                                                !value.nameEn.trim(),
+                                            ),
+                                            "py-1.5 px-3 text-sm text-left",
+                                          )}
+                                          placeholder={lang(
+                                            t.valueNameEnPlaceholder,
+                                          )}
+                                          dir="ltr"
+                                        />
+                                      </div>
 
-                                  <div className="w-16">
-                                    <label className="block text-[10px] font-medium text-surface-500 dark:text-surface-400 mb-0.5 uppercase tracking-wider">
-                                      {lang(t.displayOrder)}
-                                    </label>
-                                    <input
-                                      type="number"
-                                      value={value.displayOrder}
-                                      onChange={(e) =>
-                                        updateOptionValue(
-                                          groupIndex,
-                                          valueIndex,
-                                          "displayOrder",
-                                          Number(e.target.value),
-                                        )
-                                      }
-                                      min="0"
-                                      className={cn(
-                                        inputClasses(false),
-                                        "py-1.5 px-2 text-sm text-center",
-                                      )}
-                                    />
-                                  </div>
+                                      <div className="w-24">
+                                        <label className="block text-[10px] font-medium text-surface-500 dark:text-surface-400 mb-0.5 uppercase tracking-wider">
+                                          {lang(t.valueAdditionalPrice)}
+                                        </label>
+                                        <input
+                                          type="number"
+                                          value={value.additionalPrice || ""}
+                                          onChange={(e) =>
+                                            updateOptionValue(
+                                              groupIndex,
+                                              valueIndex,
+                                              "additionalPrice",
+                                              e.target.value === ""
+                                                ? 0
+                                                : Math.max(
+                                                    0,
+                                                    Number(e.target.value),
+                                                  ),
+                                            )
+                                          }
+                                          min="0"
+                                          step="0.01"
+                                          className={cn(
+                                            inputClasses(false),
+                                            "py-1.5 px-3 text-sm",
+                                          )}
+                                          placeholder={lang(
+                                            t.valuePricePlaceholder,
+                                          )}
+                                        />
+                                      </div>
 
-                                  <div className="flex items-center">
-                                    <label className="flex items-center gap-1.5 cursor-pointer select-none group/check">
-                                      <input
-                                        type="checkbox"
-                                        checked={value.isDefault}
-                                        onChange={(e) =>
-                                          updateOptionValue(
+                                      <div className="w-16">
+                                        <label className="block text-[10px] font-medium text-surface-500 dark:text-surface-400 mb-0.5 uppercase tracking-wider">
+                                          {lang(t.displayOrder)}
+                                        </label>
+                                        <input
+                                          type="number"
+                                          value={value.displayOrder}
+                                          onChange={(e) =>
+                                            updateOptionValue(
+                                              groupIndex,
+                                              valueIndex,
+                                              "displayOrder",
+                                              Math.max(
+                                                0,
+                                                Number(e.target.value) || 0,
+                                              ),
+                                            )
+                                          }
+                                          min="0"
+                                          className={cn(
+                                            inputClasses(false),
+                                            "py-1.5 px-2 text-sm text-center",
+                                          )}
+                                        />
+                                      </div>
+
+                                      <div className="flex items-center">
+                                        <label className="flex items-center gap-1.5 cursor-pointer select-none group/check">
+                                          <input
+                                            type="checkbox"
+                                            checked={value.isDefault}
+                                            onChange={(e) =>
+                                              updateOptionValue(
+                                                groupIndex,
+                                                valueIndex,
+                                                "isDefault",
+                                                e.target.checked,
+                                              )
+                                            }
+                                            className="sr-only"
+                                          />
+                                          <div
+                                            className={cn(
+                                              "w-4 h-4 rounded border-2 transition-all duration-200 flex items-center justify-center",
+                                              value.isDefault
+                                                ? "bg-success-600 border-success-600"
+                                                : "border-surface-300 dark:border-surface-600 hover:border-success-400 dark:hover:border-success-500",
+                                            )}
+                                          >
+                                            {value.isDefault && (
+                                              <svg
+                                                className="w-2.5 h-2.5 text-white"
+                                                fill="none"
+                                                viewBox="0 0 24 24"
+                                                strokeWidth={3}
+                                                stroke="currentColor"
+                                              >
+                                                <path
+                                                  strokeLinecap="round"
+                                                  strokeLinejoin="round"
+                                                  d="M4.5 12.75l6 6 9-13.5"
+                                                />
+                                              </svg>
+                                            )}
+                                          </div>
+                                          <span className="text-[10px] font-medium text-surface-500 dark:text-surface-400 uppercase tracking-wider">
+                                            {lang(t.isDefault)}
+                                          </span>
+                                        </label>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          removeOptionValue(
                                             groupIndex,
                                             valueIndex,
-                                            "isDefault",
-                                            e.target.checked,
                                           )
                                         }
-                                        className="sr-only"
-                                      />
-                                      <div
-                                        className={cn(
-                                          "w-4 h-4 rounded border-2 transition-all duration-200 flex items-center justify-center",
-                                          value.isDefault
-                                            ? "bg-success-600 border-success-600"
-                                            : "border-surface-300 dark:border-surface-600 hover:border-success-400 dark:hover:border-success-500",
-                                        )}
+                                        aria-label={lang(t.removeValue)}
+                                        title={lang(t.removeValue)}
+                                        className="self-end p-1.5 rounded-lg text-surface-400 hover:text-error-500 hover:bg-error-50 dark:hover:bg-error-500/10 transition-all duration-200"
                                       >
-                                        {value.isDefault && (
-                                          <svg
-                                            className="w-2.5 h-2.5 text-white"
-                                            fill="none"
-                                            viewBox="0 0 24 24"
-                                            strokeWidth={3}
-                                            stroke="currentColor"
-                                          >
-                                            <path
-                                              strokeLinecap="round"
-                                              strokeLinejoin="round"
-                                              d="M4.5 12.75l6 6 9-13.5"
-                                            />
-                                          </svg>
-                                        )}
-                                      </div>
-                                      <span className="text-[10px] font-medium text-surface-500 dark:text-surface-400 uppercase tracking-wider">
-                                        {lang(t.isDefault)}
-                                      </span>
-                                    </label>
+                                        <svg
+                                          className="w-4 h-4"
+                                          fill="none"
+                                          viewBox="0 0 24 24"
+                                          strokeWidth={2}
+                                          stroke="currentColor"
+                                        >
+                                          <path
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            d="M6 18L18 6M6 6l12 12"
+                                          />
+                                        </svg>
+                                      </button>
+                                    </div>
+                                    {valueError && (
+                                      <p className="text-xs text-error-500 mt-2">
+                                        {valueError}
+                                      </p>
+                                    )}
                                   </div>
-
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      removeOptionValue(groupIndex, valueIndex)
-                                    }
-                                    className="self-end p-1.5 rounded-lg text-surface-400 hover:text-error-500 hover:bg-error-50 dark:hover:bg-error-500/10 transition-all duration-200"
-                                    title={lang(t.removeValue)}
-                                  >
-                                    <svg
-                                      className="w-4 h-4"
-                                      fill="none"
-                                      viewBox="0 0 24 24"
-                                      strokeWidth={2}
-                                      stroke="currentColor"
-                                    >
-                                      <path
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        d="M6 18L18 6M6 6l12 12"
-                                      />
-                                    </svg>
-                                  </button>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
-                          {errors[`options[${groupIndex}].values`] && (
+                          {groupValuesError && (
                             <p className="text-xs text-error-500 mt-1">
-                              {errors[`options[${groupIndex}].values`]}
+                              {groupValuesError}
                             </p>
                           )}
                         </div>
@@ -1844,6 +2323,239 @@ export const MenuItemPage: React.FC = () => {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Handling Profile */}
+        <div className="bg-white dark:bg-surface-900 rounded-3xl border border-surface-200 dark:border-surface-800 p-6 sm:p-8 shadow-sm">
+          <div className="flex items-center justify-between gap-4 mb-6 pb-3 border-b border-surface-100 dark:border-surface-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-info-100 dark:bg-info-500/10 flex items-center justify-center">
+                <svg
+                  className="w-5 h-5 text-info-600 dark:text-info-400"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  strokeWidth={1.5}
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9"
+                  />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-base font-semibold text-surface-900 dark:text-surface-100">
+                  {lang(t.handlingProfile)}
+                </h3>
+                <p className="text-xs text-surface-500 dark:text-surface-400">
+                  {lang(t.optional)}
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={form.hasHandlingProfile}
+                onChange={(e) =>
+                  updateField("hasHandlingProfile", e.target.checked)
+                }
+                className="sr-only"
+              />
+              <div
+                className={cn(
+                  "w-5 h-5 rounded-md border-2 transition-all duration-200 flex items-center justify-center",
+                  form.hasHandlingProfile
+                    ? "bg-primary-600 border-primary-600"
+                    : "border-surface-300 dark:border-surface-600",
+                )}
+              >
+                {form.hasHandlingProfile && (
+                  <svg
+                    className="w-3.5 h-3.5 text-white"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    strokeWidth={3}
+                    stroke="currentColor"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="m4.5 12.75 6 6 9-13.5"
+                    />
+                  </svg>
+                )}
+              </div>
+              <span className="text-sm font-medium text-surface-700 dark:text-surface-300">
+                {lang(t.enableHandlingProfile)}
+              </span>
+            </label>
+          </div>
+
+          {form.hasHandlingProfile && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
+                    {lang(t.temperatureClass)}
+                  </label>
+                  <select
+                    value={form.handlingProfile.temperatureClass}
+                    onChange={(e) =>
+                      updateHandlingField(
+                        "temperatureClass",
+                        e.target.value as TemperatureClass,
+                      )
+                    }
+                    className={cn(inputClasses(false), "cursor-pointer")}
+                  >
+                    {TEMPERATURE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {isAr ? opt.ar : opt.en}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
+                    {lang(t.preparationType)}{" "}
+                    <span className="font-normal text-surface-400">
+                      ({lang(t.optional)})
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    value={form.handlingProfile.preparationType}
+                    onChange={(e) =>
+                      updateHandlingField("preparationType", e.target.value)
+                    }
+                    className={inputClasses(false)}
+                    placeholder={lang(t.preparationTypePlaceholder)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
+                    {lang(t.maxHoldingMinutes)}{" "}
+                    <span className="text-error-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={
+                      form.handlingProfile.maximumHoldingDurationMinutes || ""
+                    }
+                    onChange={(e) =>
+                      updateHandlingField(
+                        "maximumHoldingDurationMinutes",
+                        e.target.value === ""
+                          ? 0
+                          : Math.max(0, Number(e.target.value)),
+                      )
+                    }
+                    className={inputClasses(
+                      !!errors["handlingProfile.maximumHoldingDurationMinutes"],
+                    )}
+                  />
+                  {errors["handlingProfile.maximumHoldingDurationMinutes"] && (
+                    <p className="text-xs text-error-500 mt-1">
+                      {errors["handlingProfile.maximumHoldingDurationMinutes"]}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
+                    {lang(t.maxTransitMinutes)}{" "}
+                    <span className="text-error-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={
+                      form.handlingProfile.maximumTransitDurationMinutes || ""
+                    }
+                    onChange={(e) =>
+                      updateHandlingField(
+                        "maximumTransitDurationMinutes",
+                        e.target.value === ""
+                          ? 0
+                          : Math.max(0, Number(e.target.value)),
+                      )
+                    }
+                    className={inputClasses(
+                      !!errors["handlingProfile.maximumTransitDurationMinutes"],
+                    )}
+                  />
+                  {errors["handlingProfile.maximumTransitDurationMinutes"] && (
+                    <p className="text-xs text-error-500 mt-1">
+                      {errors["handlingProfile.maximumTransitDurationMinutes"]}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
+                    {lang(t.requiredStorage)}{" "}
+                    <span className="font-normal text-surface-400">
+                      ({lang(t.optional)})
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    value={form.handlingProfile.requiredStorage}
+                    onChange={(e) =>
+                      updateHandlingField("requiredStorage", e.target.value)
+                    }
+                    className={inputClasses(false)}
+                    placeholder={lang(t.requiredStoragePlaceholder)}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
+                    {lang(t.compatibilityGroup)}{" "}
+                    <span className="font-normal text-surface-400">
+                      ({lang(t.optional)})
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    value={form.handlingProfile.compatibilityGroup}
+                    onChange={(e) =>
+                      updateHandlingField("compatibilityGroup", e.target.value)
+                    }
+                    className={inputClasses(false)}
+                    placeholder={lang(t.compatibilityGroupPlaceholder)}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
+                  {lang(t.handlingInstructions)}{" "}
+                  <span className="font-normal text-surface-400">
+                    ({lang(t.optional)})
+                  </span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={form.handlingProfile.handlingInstructions}
+                  onChange={(e) =>
+                    updateHandlingField("handlingInstructions", e.target.value)
+                  }
+                  className={cn(inputClasses(false), "resize-none")}
+                  placeholder={lang(t.handlingInstructionsPlaceholder)}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Settings */}
@@ -1884,9 +2596,10 @@ export const MenuItemPage: React.FC = () => {
                   onChange={(e) =>
                     updateField("menuCategoryId", e.target.value)
                   }
+                  disabled={isEdit}
                   className={cn(
                     inputClasses(!!errors.menuCategoryId),
-                    "cursor-pointer",
+                    isEdit ? "opacity-60 cursor-not-allowed" : "cursor-pointer",
                   )}
                 >
                   <option value="">{lang(t.selectCategory)}</option>
@@ -1896,6 +2609,11 @@ export const MenuItemPage: React.FC = () => {
                     </option>
                   ))}
                 </select>
+                {isEdit && (
+                  <p className="text-[11px] text-surface-400 dark:text-surface-500 mt-1">
+                    {lang(t.categoryLockedHint)}
+                  </p>
+                )}
                 {errors.menuCategoryId && (
                   <p className="text-xs text-error-500 mt-1">
                     {errors.menuCategoryId}
@@ -1909,11 +2627,13 @@ export const MenuItemPage: React.FC = () => {
                 </label>
                 <input
                   type="number"
-                  value={form.preparationTimeMinutes}
+                  value={form.preparationTimeMinutes || ""}
                   onChange={(e) =>
                     updateField(
                       "preparationTimeMinutes",
-                      Number(e.target.value),
+                      e.target.value === ""
+                        ? 0
+                        : Math.max(0, Number(e.target.value)),
                     )
                   }
                   min="1"
@@ -1926,42 +2646,7 @@ export const MenuItemPage: React.FC = () => {
                 )}
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
-                  {lang(t.sku)}{" "}
-                  <span className="font-normal text-surface-400">
-                    ({lang(t.optional)})
-                  </span>
-                </label>
-                <input
-                  type="text"
-                  value={form.sku || ""}
-                  onChange={(e) =>
-                    updateField("sku", e.target.value || undefined)
-                  }
-                  className={inputClasses(false)}
-                  placeholder="SKU-001"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
-                  {lang(t.barcode)}{" "}
-                  <span className="font-normal text-surface-400">
-                    ({lang(t.optional)})
-                  </span>
-                </label>
-                <input
-                  type="text"
-                  value={form.barcode || ""}
-                  onChange={(e) =>
-                    updateField("barcode", e.target.value || undefined)
-                  }
-                  className={inputClasses(false)}
-                  placeholder="6221234567890"
-                />
-              </div>
-            </div>
+
             <div className="flex flex-wrap gap-6 pt-2">
               <label className="flex items-center gap-3 cursor-pointer select-none">
                 <input
@@ -2040,8 +2725,9 @@ export const MenuItemPage: React.FC = () => {
         {/* Actions */}
         <div className="flex items-center gap-3">
           <button
+            type="button"
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || isUploading}
             className={cn(
               "flex-1 sm:flex-none px-6 py-3 rounded-xl text-sm font-semibold transition-all duration-200",
               "bg-primary-600 text-white hover:bg-primary-700 active:scale-[0.98]",
@@ -2101,6 +2787,18 @@ export const MenuItemPage: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {/* Delete Modal */}
+      {showDeleteModal && (
+        <DeleteConfirmModal
+          name={productDisplayName}
+          onConfirm={handleDelete}
+          onCancel={() => setShowDeleteModal(false)}
+          isDeleting={isDeleting}
+          isAr={isAr}
+          lang={lang}
+        />
+      )}
     </div>
   );
 };

@@ -1,5 +1,5 @@
 // ═════════════════════════════════════════════════════════════════════
-// Tamam Store Dashboard — Types
+// Tamam Store Types
 // ═════════════════════════════════════════════════════════════════════
 
 // ═════════════════════════════════════════════════════════════════════
@@ -36,35 +36,92 @@ export type UserRole =
   | "Admin"
   | "Supervisor";
 
-export type AdminRole = "SuperAdmin" | "Admin" | "Moderator" | "Support";
-
-export type OrderStatus =
-  | "Pending"
+export type StoreOrderStatus =
+  | "PendingAcceptance"
+  | "AcceptanceTimeout"
+  | "Rejected"
+  | "AwaitingCustomerAlternativeDecision"
+  | "AwaitingStoreAlternativeConfirmation"
   | "Accepted"
+  | "PreparationScheduled"
   | "Preparing"
-  | "ReadyForDriver"
-  | "DriverAssigned"
+  | "ReadyForPickup"
+  | "AssignedToTrip"
   | "PickedUp"
   | "InTransit"
+  | "StoreDeliveryPending"
+  | "StorePreparingDispatch"
+  | "StoreOutForDelivery"
   | "Delivered"
-  | "Cancelled"
+  | "DeliveryFailed"
+  | "Cancelled";
+
+/** @deprecated Use `StoreOrderStatus` for Store Owner orders. */
+export type OrderStatus =
+  | StoreOrderStatus
+  | "Pending"
+  | "ReadyForDriver"
+  | "DriverAssigned"
+  | "Failed"
+  | "Placed";
+
+export type StoreAcceptanceStatus =
+  | "Pending"
+  | "Accepted"
   | "Rejected"
-  | "Failed";
+  | "Timeout";
 
-export type OrderType = "Immediate" | "Scheduled";
+export type StoreAvailabilityState =
+  | "Open"
+  | "Busy"
+  | "TemporarilyPaused"
+  | "Unavailable"
+  | "Closed";
 
-export type PaymentMethod =
-  | "Cash"
-  | "Card"
-  | "Wallet"
-  | "VodafoneCash"
-  | "InstaPay"
-  | "Fawry";
+export interface SetAcceptsScheduledOrdersDto {
+  accepts: boolean;
+}
+
+export type DeliveryMode =
+  | "TamamDelivery"
+  | "StoreDelivery"
+  | "PickupFromStore";
+
+export type StoreDeliveryConfirmationMethod =
+  | "StoreAppButton"
+  | "CustomerOtp"
+  | "Webhook";
+
+export type StoreRejectionReason =
+  | "ProductUnavailable"
+  | "RequestedQuantityUnavailable"
+  | "StoreTemporarilyBusy"
+  | "CannotPrepareInTime"
+  | "StoreClosingSoon"
+  | "StoreTemporarilyUnavailable"
+  | "TechnicalIssue"
+  | "Other";
+
+export type OrderType = "Normal" | "Scheduled";
+
+export type PaymentMethod = "Cash" | "Wallet";
+
+export type TemperatureClass =
+  | "Ambient"
+  | "Hot"
+  | "Chilled"
+  | "Frozen"
+  | "Fragile"
+  | "SpecialHandling";
 
 export type DiscountType = "Percentage" | "FixedAmount" | "BuyOneGetOne";
 export type CouponType = "Percentage" | "Fixed";
 
-export type OfferType = "Standard" | "GroupDeal";
+export type OfferType =
+  | "StoreWide"
+  | "ProductSpecific"
+  | "CategorySpecific"
+  | "GroupDeal";
 
 export type CouponApprovalStatus = "Pending" | "Approved" | "Rejected";
 
@@ -80,9 +137,30 @@ export type WithdrawalStatus =
   | "Pending"
   | "Approved"
   | "Rejected"
-  | "Processing"
-  | "Completed"
-  | "Cancelled";
+  | "Completed";
+
+export type PaymentConfirmationStatus = "Pending" | "Verified" | "Rejected";
+
+export type TransferStatus = "Pending" | "Completed" | "Failed" | "Reversed";
+
+export type TransactionType =
+  | "OrderPayment"
+  | "CashCollection"
+  | "Withdrawal"
+  | "Deposit"
+  | "Bonus"
+  | "SignupBonus"
+  | "Deduction"
+  | "Refund"
+  | "WithdrawalReversal"
+  | "DriverEarning"
+  | "StoreEarning"
+  | "PlatformCommission"
+  | "LoyaltyRedemption"
+  | "ReferralBonus"
+  | "ManualAdjustment"
+  | "TransferOut"
+  | "TransferIn";
 
 export type DayOfWeek =
   | "Sunday"
@@ -93,40 +171,70 @@ export type DayOfWeek =
   | "Friday"
   | "Saturday";
 
+export type MediaPurpose =
+  | "StoreLogo"
+  | "StoreCover"
+  | "StoreMenuCover"
+  | "Category"
+  | "Product"
+  | "Banner"
+  | "CustomerAvatar"
+  | "DriverAvatar"
+  | "ReviewPhoto"
+  | "ChatAttachment"
+  | "PaymentProof"
+  | "DriverDocument"
+  | "StoreDocument"
+  | "ComplaintEvidence"
+  | "General";
+
 // ═════════════════════════════════════════════════════════════════════
-// Files
+// Media / Files
 // ═════════════════════════════════════════════════════════════════════
 
-export type FileCategory =
-  | "avatars"
-  | "store-logos"
-  | "store-covers"
-  | "product-images"
-  | "driver-documents"
-  | "general";
-
-export interface FileUploadResultDto {
-  url: string;
-  relativePath: string;
-  fileName: string;
-  sizeInBytes: number;
-  contentType: string;
+export interface MediaUploadResultDto {
+  id: string;
+  url?: string | null;
+  thumbnailUrl?: string | null;
+  fileName?: string | null;
+  originalFileName?: string | null;
+  mimeType?: string | null;
+  sizeBytes: number;
+  width?: number | null;
+  height?: number | null;
+  isPrivate: boolean;
+  purpose?: MediaPurpose | string | null;
+  createdAtUtc: string;
 }
 
-export interface MultipleFileUploadResultDto {
-  files: FileUploadResultDto[];
+export interface MediaBulkResultDto {
+  files?: MediaUploadResultDto[] | null;
+  errors?: string[] | null;
   successCount: number;
   failureCount: number;
-  errors: string[];
 }
 
-export interface FileInfoDto {
-  relativePath: string;
-  publicUrl: string;
+export interface MediaInfoDto extends MediaUploadResultDto {
+  entityId?: string | null;
+  ownerUserId: string;
   exists: boolean;
-  sizeInBytes: number;
-  contentType: string;
 }
+
+export interface MediaListResultDto {
+  pageIndex: number;
+  pageSize: number;
+  totalCount: number;
+  items?: MediaInfoDto[] | null;
+}
+
+/** @deprecated Use `MediaPurpose`. */
+export type FileCategory = MediaPurpose | string;
+/** @deprecated Use `MediaUploadResultDto`. */
+export type FileUploadResultDto = MediaUploadResultDto;
+/** @deprecated Use `MediaBulkResultDto`. */
+export type MultipleFileUploadResultDto = MediaBulkResultDto;
+/** @deprecated Use `MediaInfoDto`. */
+export type FileInfoDto = MediaInfoDto;
 
 // ═════════════════════════════════════════════════════════════════════
 // Auth
@@ -197,30 +305,27 @@ export interface AuthResponseDto {
 }
 
 // ═════════════════════════════════════════════════════════════════════
-// Onboarding — Public Submission
+// Onboarding
 // ═════════════════════════════════════════════════════════════════════
 
 export interface SubmitStoreOnboardingDto {
-  phoneNumber: string;
   ownerName: string;
-  email?: string;
+  phoneNumber: string;
+  email: string;
 
   storeNameAr: string;
   storeNameEn: string;
   storeDescriptionAr?: string;
   storeDescriptionEn?: string;
+  storeCategoryId: string;
   storeStreetAr?: string;
   storeStreetEn?: string;
-
-  latitude: number;
-  longitude: number;
   cityId: string;
 
-  storeCategoryId: string;
-
-  attachmentRelativePath?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  notes?: string;
 }
-
 
 export interface OnboardingSubmissionResultDto {
   requestId: string;
@@ -229,7 +334,7 @@ export interface OnboardingSubmissionResultDto {
 }
 
 // ═════════════════════════════════════════════════════════════════════
-// Store Profile
+// Store Profile, Availability & Delivery Settings
 // ═════════════════════════════════════════════════════════════════════
 
 export interface StoreTypeProfileDto {
@@ -239,6 +344,53 @@ export interface StoreTypeProfileDto {
   nameEn?: string;
   iconUrl?: string;
   status: StoreTypeMappingStatus;
+}
+
+export interface StoreDeliverySettingsDto {
+  storeId: string;
+  supportsOwnDelivery: boolean;
+  isOwnDeliveryCurrentlyAvailable: boolean;
+  isPickupAvailable: boolean;
+
+  ownDeliveryFixedCost: number;
+  ownDeliveryEstimatedMinutes: number;
+  ownDeliveryStartHour?: string | null;
+  ownDeliveryEndHour?: string | null;
+  ownDeliveryCapacity?: number | null;
+  confirmationMethod?: StoreDeliveryConfirmationMethod | string | null;
+  serviceAreaGeoJson?: string | null;
+}
+
+export interface UpdateStoreDeliverySettingsDto {
+  supportsOwnDelivery: boolean;
+  isOwnDeliveryCurrentlyAvailable: boolean;
+  isPickupAvailable: boolean;
+  ownDeliveryFixedCost: number;
+  ownDeliveryEstimatedMinutes: number;
+  ownDeliveryStartHour?: string | null;
+  ownDeliveryEndHour?: string | null;
+  ownDeliveryCapacity?: number | null;
+  confirmationMethod: StoreDeliveryConfirmationMethod;
+  serviceAreaGeoJson?: string | null;
+}
+
+export interface ChangeStoreAvailabilityDto {
+  state: StoreAvailabilityState;
+  reason?: string | null;
+}
+
+export interface CloseStoreDto {
+  reason?: string | null;
+}
+
+export interface StoreAvailabilityResultDto {
+  storeId: string;
+  previousState?: StoreAvailabilityState | string | null;
+  currentState?: StoreAvailabilityState | string | null;
+  isAcceptingNewOrders: boolean;
+  activeAcceptedOrdersCount: number;
+  changedAt: string;
+  warningMessage?: string | null;
 }
 
 export interface StoreProfileDto {
@@ -267,10 +419,17 @@ export interface StoreProfileDto {
 
   isOpen: boolean;
   isBusy: boolean;
+  isFeatured: boolean;
+  availabilityState?: StoreAvailabilityState | string | null;
+  isAcceptingNewOrders: boolean;
+  acceptanceTimeoutSeconds: number;
+  maxConcurrentPreparations: number;
+  deliverySettings?: StoreDeliverySettingsDto | null;
+  acceptsScheduledOrders?: boolean;
+
   openingTime: string;
   closingTime: string;
   minimumOrderAmount: number;
-  deliveryFee: number;
   estimatedPreparationMinutes: number;
   rating: number;
 
@@ -290,10 +449,12 @@ export interface UpdateStoreProfileDto {
   streetAr?: string;
   streetEn?: string;
   cityId?: string;
-  openingTime?: string;
-  closingTime?: string;
+  cityAr?: string;
+  cityEn?: string;
+  openingTime?: string | null;
+  closingTime?: string | null;
   minimumOrderAmount: number;
-  deliveryFee: number;
+  acceptsScheduledOrders?: boolean;
   estimatedPreparationMinutes: number;
 }
 
@@ -309,6 +470,10 @@ export interface UpdateStoreImageDto {
   imageUrl?: string;
 }
 
+export interface RequestStoreTypeRequest {
+  storeTypeId: string;
+}
+
 // ═════════════════════════════════════════════════════════════════════
 // Store Dashboard
 // ═════════════════════════════════════════════════════════════════════
@@ -316,7 +481,7 @@ export interface UpdateStoreImageDto {
 export interface RecentOrderDto {
   id: string;
   orderNumber?: string;
-  status?: OrderStatus;
+  status?: StoreOrderStatus | string;
   totalAmount: number;
   itemCount: number;
   createdAt: string;
@@ -501,8 +666,18 @@ export interface UpdateMenuCategoryDto {
 }
 
 // ═════════════════════════════════════════════════════════════════════
-// Products
+// Products & Handling Profiles
 // ═════════════════════════════════════════════════════════════════════
+
+export interface UpsertProductHandlingProfileDto {
+  temperatureClass: TemperatureClass;
+  preparationType?: string | null;
+  maximumHoldingDurationMinutes: number;
+  maximumTransitDurationMinutes: number;
+  requiredStorage?: string | null;
+  handlingInstructions?: string | null;
+  compatibilityGroup?: string | null;
+}
 
 export interface ProductDto {
   id: string;
@@ -515,7 +690,7 @@ export interface ProductDto {
   descriptionAr?: string;
   descriptionEn?: string;
   price: number;
-  discountedPrice?: number;
+  discountedPrice?: number | null;
   effectivePrice: number;
   imageUrl?: string;
   preparationTimeMinutes: number;
@@ -525,9 +700,8 @@ export interface ProductDto {
   ratingCount: number;
   viewCount: number;
   orderCount: number;
-  sku?: string;
-  barcode?: string;
   options?: ProductOptionDto[];
+  handlingProfile?: UpsertProductHandlingProfileDto | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -535,6 +709,7 @@ export interface ProductDto {
 export interface ProductBrowseDto {
   id: string;
   storeId: string;
+  storeName?: string;
   menuCategoryId?: string;
   categoryName?: string;
   nameAr?: string;
@@ -542,7 +717,7 @@ export interface ProductBrowseDto {
   descriptionAr?: string;
   descriptionEn?: string;
   price: number;
-  discountedPrice?: number;
+  discountedPrice?: number | null;
   effectivePrice: number;
   imageUrl?: string;
   preparationTimeMinutes?: number;
@@ -550,6 +725,9 @@ export interface ProductBrowseDto {
   isFeatured: boolean;
   rating: number;
   ratingCount: number;
+  hasOptions?: boolean;
+  temperatureClass?: TemperatureClass | string | null;
+  handlingInstructions?: string | null;
 }
 
 export interface CreateProductDto {
@@ -560,11 +738,10 @@ export interface CreateProductDto {
   descriptionEn?: string;
   price: number;
   imageUrl?: string;
-  preparationTimeMinutes: number;
   isAvailable: boolean;
   isFeatured: boolean;
-  sku?: string;
-  barcode?: string;
+  preparationTimeMinutes: number;
+  handlingProfile?: UpsertProductHandlingProfileDto | null;
 }
 
 export interface UpdateProductDto {
@@ -575,8 +752,7 @@ export interface UpdateProductDto {
   price: number;
   imageUrl?: string;
   preparationTimeMinutes: number;
-  sku?: string;
-  barcode?: string;
+  handlingProfile?: UpsertProductHandlingProfileDto | null;
 }
 
 export interface SetProductDiscountDto {
@@ -589,6 +765,10 @@ export interface SetProductAvailabilityDto {
 
 export interface SetProductFeaturedDto {
   isFeatured: boolean;
+}
+
+export interface UpdateProductImageRequest {
+  imageUrl?: string | null;
 }
 
 // ═════════════════════════════════════════════════════════════════════
@@ -654,14 +834,24 @@ export interface UpdateProductOptionValueDto {
 // Offers
 // ═════════════════════════════════════════════════════════════════════
 
+export interface OfferProductOptionDto {
+  productOptionValueId: string;
+  optionNameAr?: string;
+  optionNameEn?: string;
+  valueNameAr?: string;
+  valueNameEn?: string;
+  additionalPrice: number;
+}
+
 export interface OfferProductDto {
   productId: string;
   productNameAr?: string;
   productNameEn?: string;
   quantity: number;
   unitPrice: number;
-  discountedPrice?: number;
+  discountedPrice?: number | null;
   imageUrl?: string;
+  selectedOptions?: OfferProductOptionDto[] | null;
 }
 
 export interface OfferDto {
@@ -671,16 +861,16 @@ export interface OfferDto {
   nameEn?: string;
   descriptionAr?: string;
   descriptionEn?: string;
-  type?: OfferType;
-  discountType?: DiscountType;
+  type?: OfferType | string;
+  discountType?: DiscountType | string;
   discountValue: number;
-  minimumOrderAmount?: number;
-  maximumDiscount?: number;
+  minimumOrderAmount?: number | null;
+  maximumDiscount?: number | null;
   imageUrl?: string;
   validFrom: string;
   validTo: string;
-  startTime?: string;
-  endTime?: string;
+  startTime?: string | null;
+  endTime?: string | null;
   isActive: boolean;
   maxUsageCount: number;
   currentUsageCount: number;
@@ -691,6 +881,7 @@ export interface OfferDto {
 export interface CreateGroupDealItemDto {
   productId: string;
   quantity: number;
+  productOptionValueIds?: string[] | null;
 }
 
 export interface CreateOfferDto {
@@ -698,7 +889,7 @@ export interface CreateOfferDto {
   nameEn: string;
   descriptionAr?: string;
   descriptionEn?: string;
-  type?: OfferType;
+  type?: OfferType | string;
   discountType: DiscountType;
   discountValue: number;
   minimumOrderAmount?: number;
@@ -718,7 +909,8 @@ export interface UpdateOfferDto {
   nameEn?: string;
   descriptionAr?: string;
   descriptionEn?: string;
-  type?: OfferType;
+  productOptionValueIds?: string[] | null;
+  type?: OfferType | string;
   discountType: DiscountType;
   discountValue: number;
   minimumOrderAmount?: number;
@@ -735,6 +927,7 @@ export interface UpdateOfferDto {
 export interface AddOfferProductRequest {
   productId: string;
   quantity: number;
+  productOptionValueIds?: string[] | null;
 }
 
 // ═════════════════════════════════════════════════════════════════════
@@ -790,6 +983,7 @@ export interface UpdateCouponDto {
   startTime?: string;
   endTime?: string;
   isActive: boolean;
+  approvalStatus?: CouponApprovalStatus | string;
 }
 
 // ═════════════════════════════════════════════════════════════════════
@@ -800,20 +994,25 @@ export interface CityDto {
   id: string;
   nameAr?: string;
   nameEn?: string;
+  centerLatitude?: number;
+  centerLongitude?: number;
+  radiusKm?: number;
+  maxCustomerDistanceKm?: number;
   isActive: boolean;
+  areaCount?: number;
+  storeCount?: number;
   createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface CityListDto {
   id: string;
   nameAr?: string;
   nameEn?: string;
+  isActive?: boolean;
 }
 
-// ═════════════════════════════════════════════════════════════════════
-// City Delivery Fees
-// ═════════════════════════════════════════════════════════════════════
-
+/** @deprecated Removed from OpenAPI. Use `UpdateStoreDeliverySettingsDto` (`ownDeliveryFixedCost`) instead. */
 export interface StoreCityDeliveryFeeDto {
   id: string;
   storeId: string;
@@ -824,34 +1023,41 @@ export interface StoreCityDeliveryFeeDto {
   createdAt: string;
 }
 
+/** @deprecated Removed from OpenAPI. */
 export interface CreateStoreCityDeliveryFeeDto {
   cityId: string;
   baseDeliveryFee: number;
   perKmCharge: number;
 }
 
+/** @deprecated Removed from OpenAPI. */
 export interface UpdateStoreCityDeliveryFeeDto {
   baseDeliveryFee: number;
   perKmCharge: number;
 }
 
 // ═════════════════════════════════════════════════════════════════════
-// Store Orders
+// Store Orders & Orchestration Actions
 // ═════════════════════════════════════════════════════════════════════
 
 export interface StoreOrderAddressDto {
+  id?: string;
+  customerId?: string;
   label?: string;
   street?: string;
   buildingNumber?: string;
   apartmentNumber?: string;
   floor?: string;
   cityId?: string;
+  cityNameAr?: string;
+  cityNameEn?: string;
   cityName?: string;
   district?: string;
   postalCode?: string;
   latitude: number;
   longitude: number;
   additionalInstructions?: string;
+  isDefault?: boolean;
   fullAddress?: string;
 }
 
@@ -859,28 +1065,60 @@ export interface StoreOrderDriverDto {
   id: string;
   fullName?: string;
   phoneNumber?: string;
+  email?: string;
   profilePictureUrl?: string;
+  isVerified?: boolean;
+  isAvailable?: boolean;
+  currentLatitude?: number;
+  currentLongitude?: number;
+  lastLocationUpdateAt?: string | null;
   vehicleType?: string;
   vehiclePlateNumber?: string;
   rating: number;
   ratingCount: number;
+  totalDeliveries?: number;
+  successfulDeliveries?: number;
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// Store Orders & Orchestration Actions
+// ═════════════════════════════════════════════════════════════════════
+
+export interface StoreOrderItemOptionDto {
+  productOptionValueId?: string;
+  optionName?: string;
+  optionNameAr?: string;
+  optionNameEn?: string;
+  valueName?: string;
+  valueNameAr?: string;
+  valueNameEn?: string;
+
+  additionalPrice?: number;
 }
 
 export interface StoreOrderItemDto {
   id: string;
   productId: string;
   productName?: string;
+  productNameAr?: string;
+  productNameEn?: string;
   quantity: number;
   unitPrice: number;
   subtotal: number;
   specialInstructions?: string;
-  options?: string[];
+  status?: "Active" | "Replaced" | string;
+  replacedFromItemId?: string | null;
+  options?: Array<string | StoreOrderItemOptionDto>;
 }
 
 export interface StoreOrderDto {
   id: string;
+  customerOrderId: string;
   orderNumber?: string;
-  status?: OrderStatus;
+  status?: StoreOrderStatus | string;
+  acceptanceStatus?: StoreAcceptanceStatus | string;
+  deliveryMode: DeliveryMode;
+  acceptanceDeadlineAt: string;
   orderType?: OrderType;
   paymentMethod?: PaymentMethod;
   pickupCode?: string;
@@ -888,6 +1126,14 @@ export interface StoreOrderDto {
   customerPhone?: string;
   deliveryAddress?: StoreOrderAddressDto;
   driver?: StoreOrderDriverDto;
+  storeDriverName?: string | null;
+  storeDriverPhone?: string | null;
+  estimatedDeliveryAt?: string | null;
+  plannedPrepStartAt?: string | null;
+  plannedReadyAt?: string | null;
+  expectedPickupAt?: string | null;
+  hasDelayBeenReported?: boolean;
+  additionalDelayMinutes?: number | null;
   subtotal: number;
   deliveryFee: number;
   discount: number;
@@ -913,6 +1159,11 @@ export interface StoreOrderStatsDto {
   inTransitOrders: number;
   deliveredOrders: number;
   cancelledOrders: number;
+  acceptanceTimeoutOrders: number;
+  storeDeliveryOrders: number;
+  tamamDeliveryOrders: number;
+  pickupFromStoreOrders: number;
+  rejectionRatePercent: number;
   ordersToday: number;
   revenueToday: number;
   totalRevenue: number;
@@ -922,16 +1173,104 @@ export interface StoreOrderStatsDto {
   lastUpdatedAt: string;
 }
 
+export interface SubmitAlternativeItemDto {
+  originalStoreOrderItemId: string;
+  suggestedProductId: string;
+  suggestedQuantity: number;
+  notes?: string | null;
+}
+
+export interface RejectStoreOrderDto {
+  reason: StoreRejectionReason;
+  reasonDetails?: string | null;
+  canSuggestAlternatives: boolean;
+  alternatives?: SubmitAlternativeItemDto[] | null;
+}
+
+export interface ReportPreparationDelayDto {
+  additionalMinutes: number;
+  reason?: string | null;
+}
+
+export interface StartStoreDeliveryDto {
+  storeDriverName?: string | null;
+  storeDriverPhone?: string | null;
+  estimatedDeliveryAt?: string | null;
+  outForDeliveryImmediately: boolean;
+}
+
+export interface ReportStoreDeliveryIssueDto {
+  reason?: string | null;
+}
+
+export interface CancelOrderRequest {
+  reason?: string | null;
+}
+
+/** @deprecated Use `RejectStoreOrderDto`. */
+export interface RejectOrderRequest {
+  reason: string;
+}
+
+/** @deprecated Legacy DTO. */
 export interface UpdateOrderStatusDto {
   status: OrderStatus;
   rejectionReason?: string;
 }
 
-export interface RejectOrderRequest {
-  reason: string;
+// ═════════════════════════════════════════════════════════════════════
+// Commissions (Store Owner)
+// ═════════════════════════════════════════════════════════════════════
+
+export interface CommissionLineDto {
+  id: string;
+  storeOrderItemId: string;
+  productId: string;
+  productName?: string | null;
+  lineAmount: number;
+  rate: number;
+  amount: number;
+  isOverrideRate: boolean;
 }
-export interface CancelOrderRequest {
-  reason: string;
+
+export interface CommissionDto {
+  id: string;
+  storeOrderId: string;
+  customerOrderId: string;
+  orderNumber?: string | null;
+  storeId: string;
+  storeNameEn?: string | null;
+  storeNameAr?: string | null;
+  orderAmount: number;
+  rate?: number | null;
+  amount: number;
+  isProductLevel: boolean;
+  isPaid: boolean;
+  paidAt?: string | null;
+  createdAt: string;
+  lines?: CommissionLineDto[] | null;
+}
+
+export interface StoreCommissionSummaryDto {
+  storeId: string;
+  storeNameEn?: string | null;
+  totalOrdersCount: number;
+  totalOrderVolume: number;
+  totalCommissionAmount: number;
+  paidCommissionAmount: number;
+  unpaidCommissionAmount: number;
+  unpaidCount: number;
+}
+
+export interface CommissionQueryParams {
+  StoreId?: string;
+  StoreOrderId?: string;
+  IsPaid?: boolean;
+  IsProductLevel?: boolean;
+  From?: string;
+  To?: string;
+  PageIndex?: number;
+  PageSize?: number;
 }
 
 // ═════════════════════════════════════════════════════════════════════
@@ -987,7 +1326,7 @@ export interface ReviewSummaryDto {
   averageRating: number;
   totalReviews: number;
   ratingDistribution?: Record<string, number>;
-  reviews: PagedResult<ReviewDto>;
+  recentReviews?: ReviewDto[];
 }
 
 export interface ReplyToReviewRequest {
@@ -995,15 +1334,13 @@ export interface ReplyToReviewRequest {
 }
 
 // ═════════════════════════════════════════════════════════════════════
-// Wallet
+// Wallet, PIN & P2P Transfers
 // ═════════════════════════════════════════════════════════════════════
-
-export type PaymentConfirmationStatus = "Pending" | "Verified" | "Rejected";
 
 export interface PaymentNumberDto {
   id: string;
   phoneNumber: string;
-  paymentMethod: PaymentMethod;
+  paymentMethod: PaymentMethod | string;
   label?: string;
   isActive: boolean;
 }
@@ -1012,7 +1349,7 @@ export interface SubmitTopUpRequestDto {
   amount: number;
   paymentNumberId: string;
   phoneFrom: string;
-  paymentMethod: PaymentMethod;
+  paymentMethod: PaymentMethod | string;
   screenshotUrl?: string;
   notes?: string;
 }
@@ -1022,31 +1359,45 @@ export interface TopUpRequestDto {
   amount: number;
   status: PaymentConfirmationStatus;
   phoneFrom?: string;
-  paymentMethod?: PaymentMethod;
+  paymentMethod?: PaymentMethod | string;
   screenshotUrl?: string;
   rejectionReason?: string;
   processedAt?: string;
   createdAt: string;
 }
 
-export type TopUpFilterDto = {
-  status?: PaymentConfirmationStatus;
-  from?: string;
-  to?: string;
-  pageIndex?: number;
-  pageSize?: number;
-};
+export interface TopUpFilterDto {
+  Status?: string;
+  From?: string;
+  To?: string;
+  PageIndex?: number;
+  PageSize?: number;
+}
 
 export interface WalletTransactionDto {
   id: string;
-  type?: string;
+  type?: TransactionType | string;
   amount: number;
   balanceAfter: number;
   description?: string;
-  orderId?: string;
+  customerOrderId?: string | null;
+  storeOrderId?: string | null;
+  deliveryTripId?: string | null;
   orderNumber?: string;
+  tripNumber?: string | null;
   referenceNumber?: string;
   createdAt: string;
+}
+
+export interface WalletTransactionsQueryParams {
+  Type?: TransactionType | string;
+  CustomerOrderId?: string;
+  StoreOrderId?: string;
+  DeliveryTripId?: string;
+  From?: string;
+  To?: string;
+  PageIndex?: number;
+  PageSize?: number;
 }
 
 export interface WithdrawalDto {
@@ -1058,6 +1409,14 @@ export interface WithdrawalDto {
   paymentReference?: string;
   processedAt?: string;
   createdAt: string;
+}
+
+export interface WithdrawalsQueryParams {
+  Status?: WithdrawalStatus | string;
+  From?: string;
+  To?: string;
+  PageIndex?: number;
+  PageSize?: number;
 }
 
 export interface WalletSummaryDto {
@@ -1075,6 +1434,76 @@ export interface WalletSummaryDto {
 
 export interface RequestWithdrawalDto {
   amount: number;
+}
+
+export interface PinStatusDto {
+  isConfigured: boolean;
+  isLocked: boolean;
+  lockedUntil?: string | null;
+  remainingAttempts?: number | null;
+  lastChangedAt?: string | null;
+}
+
+export interface SetPinRequestDto {
+  pin: string;
+}
+
+export interface ChangePinRequestDto {
+  currentPin: string;
+  newPin: string;
+}
+
+export interface ResetPinRequestDto {
+  password: string;
+  newPin: string;
+}
+
+export interface RecipientLookupDto {
+  phone: string;
+}
+
+export interface RecipientLookupResultDto {
+  userId: string;
+  displayName?: string | null;
+  maskedPhone?: string | null;
+  avatarUrl?: string | null;
+  canReceive: boolean;
+  blockReason?: string | null;
+}
+
+export interface TransferRequestDto {
+  recipientPhone: string;
+  amount: number;
+  note?: string | null;
+  idempotencyKey: string;
+  confirmationCode?: string | null;
+}
+
+export interface TransferDto {
+  id: string;
+  amount: number;
+  fee: number;
+  currency?: string | null;
+  status: TransferStatus;
+  senderUserId: string;
+  senderName?: string | null;
+  senderMaskedPhone?: string | null;
+  recipientUserId: string;
+  recipientName?: string | null;
+  recipientMaskedPhone?: string | null;
+  note?: string | null;
+  createdAt: string;
+  completedAt?: string | null;
+  direction?: string | null;
+}
+
+export interface TransferQueryParams {
+  PageIndex?: number;
+  PageSize?: number;
+  Direction?: string;
+  Status?: TransferStatus | string;
+  From?: string;
+  To?: string;
 }
 
 // ═════════════════════════════════════════════════════════════════════
@@ -1152,22 +1581,17 @@ export type NotificationType =
   | "Broadcast"
   | "Promotional";
 
-export interface LocalizedTextDto {
-  ar?: string;
-  en?: string;
-}
-
 export interface NotificationPayloadDto {
   action?: string;
   targetPage?: string;
   targetId?: string;
-  extra?: Record<string, string | LocalizedTextDto>;
+  extra?: Record<string, string>;
 }
 
 export interface NotificationDto {
   id: string;
   recipientId: string;
-  recipientType?: UserRole;
+  recipientType?: string;
   type?: NotificationType;
 
   titleAr?: string;
@@ -1258,9 +1682,13 @@ export interface ConversationDto {
   participantType?: SenderType;
   participantName?: string;
   participantProfilePictureUrl?: string;
+  customerId: string;
+  customerName?: string;
+  customerProfilePictureUrl?: string;
   adminId?: string;
   adminName?: string;
-  orderId?: string;
+  customerOrderId?: string;
+  storeOrderId?: string;
   orderNumber?: string;
   status?: ChatStatus;
   subject?: string;
@@ -1278,9 +1706,13 @@ export interface ConversationListItemDto {
   participantType?: SenderType;
   participantName?: string;
   participantProfilePictureUrl?: string;
+  customerId: string;
+  customerName?: string;
+  customerProfilePictureUrl?: string;
   adminId?: string;
   adminName?: string;
-  orderId?: string;
+  customerOrderId?: string;
+  storeOrderId?: string;
   orderNumber?: string;
   status?: ChatStatus;
   subject?: string;
@@ -1288,6 +1720,16 @@ export interface ConversationListItemDto {
   lastMessagePreview?: string;
   lastMessageAt?: string;
   createdAt: string;
+}
+
+export interface ConversationCreatedDto {
+  id: string;
+  participantId: string;
+  participantType?: string;
+  customerId: string;
+  status?: string;
+  createdAt: string;
+  firstMessage?: MessageDto;
 }
 
 export interface MessageDto {
@@ -1313,7 +1755,8 @@ export interface SendMessageDto {
 
 export interface CreateConversationDto {
   subject?: string;
-  orderId?: string;
+  customerOrderId?: string;
+  storeOrderId?: string;
   firstMessage?: string;
 }
 
@@ -1326,55 +1769,15 @@ export interface AssignConversationDto {
 }
 
 export interface ChatUnreadCountDto {
-  total: number;
+  totalUnread: number;
+  conversationsWithUnread: number;
   byConversation?: Record<string, number>;
 }
 
 export interface AttachmentUploadResultDto {
   url: string;
-  relativePath: string;
   fileName: string;
   sizeInBytes: number;
   contentType: string;
-}
-
-// ═════════════════════════════════════════════════════════════════════
-// Forward-looking
-// ═════════════════════════════════════════════════════════════════════
-
-export interface QuantityBundleDto {
-  id: string;
-  name: string;
-  description?: string;
-  productId: string;
-  productName?: string;
-  validFrom: string;
-  validTo: string;
-  isActive: boolean;
-  tiers?: BundleTierDto[];
-}
-
-export interface BundleTierDto {
-  id: string;
-  minQuantity: number;
-  discountPercentage: number;
-}
-
-export interface SupportTicketDto {
-  id: string;
-  subject: string;
-  status: string;
-  priority: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface GlobalDiscountDto {
-  percentage: number;
-  isActive: boolean;
-}
-
-export interface WalletTopUpDto {
-  amount: number;
-  screenshotUrl?: string;
+  messageType?: MessageType | string;
 }

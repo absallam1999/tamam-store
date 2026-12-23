@@ -1,13 +1,20 @@
 import { getApiUrl, ENDPOINTS } from "@/config/api";
 
 // ═════════════════════════════════════════════════════════════════════
-// Server envelope
+// Server envelope & ProblemDetails
 // ═════════════════════════════════════════════════════════════════════
 interface ServerEnvelope<T> {
   success: boolean;
   message?: string | null;
   data: T;
   errors?: string[];
+}
+
+interface ProblemDetailsPayload {
+  title?: string | null;
+  detail?: string | null;
+  status?: number | null;
+  errors?: Record<string, string[]> | string[] | null;
 }
 
 // ═════════════════════════════════════════════════════════════════════
@@ -35,103 +42,94 @@ export class ApiError extends Error {
 }
 
 // ═════════════════════════════════════════════════════════════════════
-// Query params
+// Query params & Request options
 // ═════════════════════════════════════════════════════════════════════
 export type QueryParams = Record<
   string,
   string | number | boolean | null | undefined
 >;
 
-interface RequestOptions extends RequestInit {
+export interface RequestOptions extends RequestInit {
   params?: QueryParams;
   skipAuth?: boolean;
 }
 
+type OptionsOrSkipAuth = boolean | Omit<RequestOptions, "method" | "body">;
+
+function normalizeOptions(
+  arg?: OptionsOrSkipAuth,
+): Omit<RequestOptions, "method" | "body"> {
+  if (typeof arg === "boolean") return { skipAuth: arg };
+  return arg ?? {};
+}
+
 // ═════════════════════════════════════════════════════════════════════
-// Token storage
+// Storage
 // ═════════════════════════════════════════════════════════════════════
-const ACCESS_TOKEN_KEY = "store-access-token";
-const REFRESH_TOKEN_KEY = "store-refresh-token";
 const USER_DATA_KEY = "store-user-data";
+
+const LEGACY_TOKEN_KEYS = [
+  "store-access-token",
+  "store-refresh-token",
+  "token",
+] as const;
 
 let isRefreshing = false;
 let failedQueue: Array<{
-  resolve: (value: string) => void;
+  resolve: () => void;
   reject: (reason?: unknown) => void;
 }> = [];
 
-function processQueue(error: unknown, token: string | null = null) {
+function processQueue(error: unknown) {
   failedQueue.forEach((promise) => {
     if (error) promise.reject(error);
-    else promise.resolve(token!);
+    else promise.resolve();
   });
   failedQueue = [];
 }
 
-function getStoredTokens(): {
-  accessToken: string;
-  refreshToken: string;
-} | null {
+function clearAllAuth() {
   try {
-    const accessToken =
-      localStorage.getItem(ACCESS_TOKEN_KEY) || localStorage.getItem("token");
-    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
-    if (accessToken && refreshToken) return { accessToken, refreshToken };
-    return null;
+    localStorage.removeItem(USER_DATA_KEY);
+    LEGACY_TOKEN_KEYS.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    /* storage disabled — nothing to clear */
+  }
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// CSRF
+// ═════════════════════════════════════════════════════════════════════
+function getCsrfToken(): string | null {
+  try {
+    const match = document.cookie.match(/(?:^|;\s*)tamam_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
   } catch {
     return null;
   }
 }
 
-function clearAllAuth() {
-  localStorage.removeItem(ACCESS_TOKEN_KEY);
-  localStorage.removeItem("token");
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
-  localStorage.removeItem(USER_DATA_KEY);
-}
+// ═════════════════════════════════════════════════════════════════════
+// Refresh
+// ═════════════════════════════════════════════════════════════════════
+async function refreshAccessToken(): Promise<void> {
+  const csrf = getCsrfToken();
 
-// ═════════════════════════════════════════════════════════════════════
-// Refresh — hits the real path, unwraps the envelope
-// ═════════════════════════════════════════════════════════════════════
-async function refreshAccessToken(): Promise<string> {
-  const tokens = getStoredTokens();
-  if (!tokens) {
-    throw new ApiError("No refresh token available", 401);
-  }
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (csrf) headers["X-CSRF-Token"] = csrf;
 
   const response = await fetch(getApiUrl(ENDPOINTS.AUTH.REFRESH_TOKEN), {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: JSON.stringify({
-      token: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    }),
+    headers,
+    credentials: "include",
   });
 
   if (!response.ok) {
     throw new ApiError("Token refresh failed", response.status);
   }
-
-  const body = await response.json();
-
-  // Server returns { success, data: { token, refreshToken, … } }
-  const payload = body?.data ?? body;
-  const newToken: string | undefined = payload?.token;
-  const newRefreshToken: string | undefined = payload?.refreshToken;
-
-  if (!newToken) {
-    throw new ApiError("No token in refresh response", 500);
-  }
-
-  localStorage.setItem(ACCESS_TOKEN_KEY, newToken);
-  if (newRefreshToken) {
-    localStorage.setItem(REFRESH_TOKEN_KEY, newRefreshToken);
-  }
-
-  return newToken;
+  // Set-Cookie on the response rotates access / refresh / CSRF cookies
 }
 
 // ═════════════════════════════════════════════════════════════════════
@@ -144,47 +142,45 @@ class ApiClient {
   ): Promise<ApiResponse<T>> {
     const { params, skipAuth, ...fetchOptions } = options;
 
-    // ── 1. Build URL with query string ─────────────────────────────
     let url = getApiUrl(endpoint);
 
     if (params) {
       const usp = new URLSearchParams();
       for (const [key, value] of Object.entries(params)) {
-        if (value === null || value === undefined) continue;
+        if (value === null || value === undefined || value === "") continue;
         usp.append(key, String(value));
       }
       const qs = usp.toString();
       if (qs) url += (url.includes("?") ? "&" : "?") + qs;
     }
 
-    // ── 2. Headers — Content-Type only for non-FormData ────────────
     const isFormData = fetchOptions.body instanceof FormData;
 
     const headers: Record<string, string> = {
-      Accept: "application/json",
+      Accept: "application/json, application/problem+json",
       ...((fetchOptions.headers as Record<string, string>) || {}),
     };
 
-    if (!isFormData && !headers["Content-Type"]) {
+    if (
+      !isFormData &&
+      !headers["Content-Type"] &&
+      fetchOptions.body !== undefined
+    ) {
       headers["Content-Type"] = "application/json";
     }
 
-    const token =
-      localStorage.getItem(ACCESS_TOKEN_KEY) || localStorage.getItem("token");
-
-    if (token && !skipAuth) {
-      headers["Authorization"] = `Bearer ${token}`;
+    const method = (fetchOptions.method || "GET").toUpperCase();
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+      const csrf = getCsrfToken();
+      if (csrf) headers["X-CSRF-Token"] = csrf;
     }
 
     const config: RequestInit = {
       ...fetchOptions,
       headers,
-      // Harmless for bearer-only auth; kept for forward-compat if the
-      // backend adds cookie-based flows later.
       credentials: "include",
     };
 
-    // ── 3. Execute ────────────────────────────────────────────────
     let response: Response;
     try {
       response = await fetch(url, config);
@@ -195,21 +191,24 @@ class ApiClient {
       throw error;
     }
 
-    // ── 4. Retry once on 401 (unless we're already the refresh call) ──
     if (response.status === 401 && !skipAuth) {
+      // Explicit /refresh call returned 401
       if (endpoint === ENDPOINTS.AUTH.REFRESH_TOKEN) {
         clearAllAuth();
-        this.redirectToLogin();
         throw new ApiError("Session expired. Please log in again.", 401);
       }
 
+      // Another request is already refreshing
       if (isRefreshing) {
         try {
-          const newToken = await new Promise<string>((resolve, reject) => {
+          await new Promise<void>((resolve, reject) => {
             failedQueue.push({ resolve, reject });
           });
 
-          headers["Authorization"] = `Bearer ${newToken}`;
+          // Cookies have been rotated by the refresh call
+          const freshCsrf = getCsrfToken();
+          if (freshCsrf) headers["X-CSRF-Token"] = freshCsrf;
+
           const retry = await fetch(url, { ...config, headers });
           return this.handleResponse<T>(retry);
         } catch {
@@ -219,16 +218,19 @@ class ApiClient {
         }
       }
 
+      // We become the refresher.
       isRefreshing = true;
       try {
-        const newToken = await refreshAccessToken();
-        processQueue(null, newToken);
+        await refreshAccessToken();
+        processQueue(null);
 
-        headers["Authorization"] = `Bearer ${newToken}`;
+        const freshCsrf = getCsrfToken();
+        if (freshCsrf) headers["X-CSRF-Token"] = freshCsrf;
+
         const retry = await fetch(url, { ...config, headers });
         return this.handleResponse<T>(retry);
       } catch (refreshError) {
-        processQueue(refreshError, null);
+        processQueue(refreshError);
         clearAllAuth();
         this.redirectToLogin();
         throw new ApiError("Session expired. Please log in again.", 401);
@@ -241,18 +243,17 @@ class ApiClient {
   }
 
   // ═════════════════════════════════════════════════════════════════
-  // Response handling — unwraps the server envelope
+  // Response handling
   // ═════════════════════════════════════════════════════════════════
   private async handleResponse<T>(response: Response): Promise<ApiResponse<T>> {
-    if (response.status === 204) {
-      return { data: null as T, status: 204 };
+    if (response.status === 204 || response.status === 205) {
+      return { data: null as T, status: response.status };
     }
 
-    // Read body once — used by both error and success paths
     const text = await response.text();
     let parsed: unknown = null;
 
-    if (text) {
+    if (text.trim()) {
       try {
         parsed = JSON.parse(text);
       } catch {
@@ -260,26 +261,34 @@ class ApiClient {
       }
     }
 
-    // ── Error path ────────────────────────────────────────────────
     if (!response.ok) {
-      const envelope =
+      const obj =
         parsed && typeof parsed === "object"
-          ? (parsed as Partial<ServerEnvelope<unknown>>)
+          ? (parsed as Partial<ServerEnvelope<unknown>> & ProblemDetailsPayload)
           : null;
 
+      let errors: string[] = [];
+      if (Array.isArray(obj?.errors)) {
+        errors = obj.errors;
+      } else if (
+        obj?.errors &&
+        typeof obj.errors === "object" &&
+        !Array.isArray(obj.errors)
+      ) {
+        errors = Object.values(obj.errors as Record<string, string[]>).flat();
+      }
+
       const message =
-        envelope?.message ||
+        obj?.message ||
+        obj?.detail ||
+        (errors.length > 0 ? errors.join(", ") : null) ||
+        obj?.title ||
         (typeof parsed === "string" ? parsed : null) ||
         `HTTP ${response.status}`;
-
-      const errors: string[] = Array.isArray(envelope?.errors)
-        ? (envelope!.errors as string[])
-        : [];
 
       throw new ApiError(message, response.status, errors);
     }
 
-    // ── Success path — unwrap if it's an envelope ─────────────────
     if (
       parsed &&
       typeof parsed === "object" &&
@@ -287,6 +296,13 @@ class ApiClient {
       "data" in parsed
     ) {
       const envelope = parsed as ServerEnvelope<T>;
+      if (envelope.success === false) {
+        throw new ApiError(
+          envelope.message || envelope.errors?.join(", ") || "Request failed",
+          response.status,
+          envelope.errors ?? [],
+        );
+      }
       return {
         data: envelope.data,
         status: response.status,
@@ -294,9 +310,6 @@ class ApiClient {
       };
     }
 
-    // Raw payload (defensive fallback — the wrapper filter guarantees
-    // every controller response is an envelope, so this branch is
-    // only reached for non-controller endpoints like /swagger).
     return { data: parsed as T, status: response.status };
   }
 
@@ -308,7 +321,7 @@ class ApiClient {
   }
 
   // ═════════════════════════════════════════════════════════════════
-  // Body serialization — FormData passes through untouched
+  // Body serialization
   // ═════════════════════════════════════════════════════════════════
   private buildBody(body: unknown): BodyInit | undefined {
     if (body === undefined) return undefined;
@@ -326,52 +339,59 @@ class ApiClient {
   async get<T>(
     endpoint: string,
     params?: QueryParams,
-    skipAuth?: boolean,
+    optionsOrSkipAuth?: OptionsOrSkipAuth,
   ): Promise<ApiResponse<T>> {
-    return this.request<T>(endpoint, { method: "GET", params, skipAuth });
+    return this.request<T>(endpoint, {
+      method: "GET",
+      params,
+      ...normalizeOptions(optionsOrSkipAuth),
+    });
   }
 
   async post<T>(
     endpoint: string,
     body?: unknown,
-    skipAuth?: boolean,
+    optionsOrSkipAuth?: OptionsOrSkipAuth,
   ): Promise<ApiResponse<T>> {
     return this.request<T>(endpoint, {
       method: "POST",
       body: this.buildBody(body),
-      skipAuth,
+      ...normalizeOptions(optionsOrSkipAuth),
     });
   }
 
   async put<T>(
     endpoint: string,
     body?: unknown,
-    skipAuth?: boolean,
+    optionsOrSkipAuth?: OptionsOrSkipAuth,
   ): Promise<ApiResponse<T>> {
     return this.request<T>(endpoint, {
       method: "PUT",
       body: this.buildBody(body),
-      skipAuth,
+      ...normalizeOptions(optionsOrSkipAuth),
     });
   }
 
   async patch<T>(
     endpoint: string,
     body?: unknown,
-    skipAuth?: boolean,
+    optionsOrSkipAuth?: OptionsOrSkipAuth,
   ): Promise<ApiResponse<T>> {
     return this.request<T>(endpoint, {
       method: "PATCH",
       body: this.buildBody(body),
-      skipAuth,
+      ...normalizeOptions(optionsOrSkipAuth),
     });
   }
 
   async delete<T>(
     endpoint: string,
-    skipAuth?: boolean,
+    optionsOrSkipAuth?: OptionsOrSkipAuth,
   ): Promise<ApiResponse<T>> {
-    return this.request<T>(endpoint, { method: "DELETE", skipAuth });
+    return this.request<T>(endpoint, {
+      method: "DELETE",
+      ...normalizeOptions(optionsOrSkipAuth),
+    });
   }
 }
 

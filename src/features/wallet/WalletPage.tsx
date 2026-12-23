@@ -165,6 +165,7 @@ export const WalletPage: React.FC = () => {
     useWalletTransactions({ pageSize: 100 });
   const { data: paymentNumbers = [], isLoading: paymentNumbersLoading } =
     usePaymentNumbers();
+
   const { data: withdrawalsPage } = useWithdrawals({ pageSize: 100 });
   const requestWithdrawal = useRequestWithdrawal();
   const cancelWithdrawal = useCancelWithdrawal();
@@ -621,7 +622,7 @@ export const WalletPage: React.FC = () => {
                       {formatCurrency(w.amount)}
                     </p>
                     <p className="text-[10px] text-surface-500 dark:text-surface-400">
-                      {getRelativeTime(w.createdAt)}
+                      {getRelativeTime(w.createdAt, isAr ? "ar" : "en")}
                     </p>
                   </div>
                   <button

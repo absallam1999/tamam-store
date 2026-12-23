@@ -1,32 +1,41 @@
 import { apiClient } from "@/lib/api-client";
-import { ENDPOINTS } from "@/config/api";
+import { ENDPOINTS, withQuery } from "@/config/api";
 import type {
-  // Profile & Dashboard
+  // Profile, Availability, Delivery Settings & Dashboard
   StoreProfileDto,
   UpdateStoreProfileDto,
   StoreDashboardDto,
   ToggleStoreOpenDto,
   ToggleStoreBusyDto,
   UpdateStoreImageDto,
+  ChangeStoreAvailabilityDto,
+  SetAcceptsScheduledOrdersDto,
+  CloseStoreDto,
+  StoreAvailabilityResultDto,
+  StoreDeliverySettingsDto,
+  UpdateStoreDeliverySettingsDto,
 
   // Store Types
   StoreTypeProfileDto,
   StoreTypeListDto,
   CategoryWithTypesDto,
   StoreCategoryDto,
+  RequestStoreTypeRequest,
 
   // Menu Categories
   MenuCategoryDto,
   CreateMenuCategoryDto,
   UpdateMenuCategoryDto,
 
-  // Products
+  // Products & Handling Profiles
   ProductDto,
   CreateProductDto,
   UpdateProductDto,
   SetProductAvailabilityDto,
   SetProductFeaturedDto,
   SetProductDiscountDto,
+  UpsertProductHandlingProfileDto,
+  UpdateProductImageRequest,
 
   // Options
   ProductOptionDto,
@@ -48,9 +57,12 @@ import type {
   // Orders
   StoreOrderDto,
   StoreOrderStatsDto,
-  OrderStatus,
-  UpdateOrderStatusDto,
-  RejectOrderRequest,
+  StoreOrderStatus,
+  RejectStoreOrderDto,
+  SubmitAlternativeItemDto,
+  ReportPreparationDelayDto,
+  StartStoreDeliveryDto,
+  ReportStoreDeliveryIssueDto,
   CancelOrderRequest,
 
   // Opening Hours
@@ -58,21 +70,21 @@ import type {
   CreateStoreOpeningHourDto,
   UpdateStoreOpeningHourDto,
 
-  // City Delivery Fees + Cities
-  CityListDto,
-  StoreCityDeliveryFeeDto,
-  CreateStoreCityDeliveryFeeDto,
-  UpdateStoreCityDeliveryFeeDto,
+  // Commissions
+  CommissionDto,
+  CommissionQueryParams,
+  StoreCommissionSummaryDto,
 
   // Reviews
   ReviewDto,
   ReplyToReviewRequest,
 
-  // Wallet
-  WithdrawalStatus,
+  // Wallet, PIN & Transfers
   WalletSummaryDto,
   WalletTransactionDto,
+  WalletTransactionsQueryParams,
   WithdrawalDto,
+  WithdrawalsQueryParams,
   RequestWithdrawalDto,
   PaymentNumberDto,
   SubmitTopUpRequestDto,
@@ -89,6 +101,7 @@ import type {
 
   // Chat
   ConversationDto,
+  ConversationCreatedDto,
   ConversationListItemDto,
   MessageDto,
   SendMessageDto,
@@ -98,25 +111,45 @@ import type {
   ChatUnreadCountDto,
   MessageType,
 
-  // Files
-  FileUploadResultDto,
-  MultipleFileUploadResultDto,
-  FileInfoDto,
-  FileCategory,
+  // Media / Files
+  MediaPurpose,
+  MediaUploadResultDto,
+  MediaBulkResultDto,
+  MediaInfoDto,
+  MediaListResultDto,
 
-  // Pagination
+  // Pagination & Cities
+  CityListDto,
   PagedResult,
 } from "@shared/types";
 
+type QueryValue = string | number | boolean | null | undefined;
+
+function toPascalParams(
+  input: Record<string, unknown> | undefined,
+  mapping: Array<[string, string]>,
+): Record<string, QueryValue> | undefined {
+  if (!input) return undefined;
+  const out: Record<string, QueryValue> = {};
+  for (const [pascal, camel] of mapping) {
+    const val = input[pascal] ?? input[camel];
+    if (val !== undefined && val !== null && val !== "") {
+      out[pascal] = val as QueryValue;
+    }
+  }
+  return out;
+}
+
 async function uploadFile(
   file: File,
-  category: FileCategory,
-): Promise<FileUploadResultDto> {
+  category: MediaPurpose | string = "General",
+  entityId?: string,
+): Promise<MediaUploadResultDto> {
   const formData = new FormData();
   formData.append("file", file);
 
-  const response = await apiClient.post<FileUploadResultDto>(
-    ENDPOINTS.FILES.UPLOAD_WITH_CATEGORY(category),
+  const response = await apiClient.post<MediaUploadResultDto>(
+    ENDPOINTS.FILES.UPLOAD_WITH_CATEGORY(category, entityId),
     formData,
   );
   return response.data;
@@ -137,7 +170,7 @@ export const storeApi = {
   },
 
   // ═══════════════════════════════════════════════════════════════════
-  // PROFILE
+  // PROFILE, AVAILABILITY & DELIVERY SETTINGS
   // ═══════════════════════════════════════════════════════════════════
   profile: {
     get: () =>
@@ -150,7 +183,6 @@ export const storeApi = {
         .put<StoreProfileDto>(ENDPOINTS.STORE.PROFILE, dto)
         .then((r) => r.data),
 
-    /** PATCH /api/store/profile/open */
     toggleOpen: (isOpen: boolean) =>
       apiClient
         .patch<StoreProfileDto>(ENDPOINTS.STORE.TOGGLE_OPEN, {
@@ -158,7 +190,6 @@ export const storeApi = {
         } satisfies ToggleStoreOpenDto)
         .then((r) => r.data),
 
-    /** PATCH /api/store/profile/busy */
     toggleBusy: (isBusy: boolean) =>
       apiClient
         .patch<StoreProfileDto>(ENDPOINTS.STORE.TOGGLE_BUSY, {
@@ -166,20 +197,52 @@ export const storeApi = {
         } satisfies ToggleStoreBusyDto)
         .then((r) => r.data),
 
+    setAcceptsScheduledOrders: (accepts: boolean) =>
+      apiClient
+        .put<StoreProfileDto>(ENDPOINTS.STORE.ACCEPTS_SCHEDULED_ORDERS, {
+          accepts,
+        } satisfies SetAcceptsScheduledOrdersDto)
+        .then((r) => r.data),
+
+    setAvailability: (dto: ChangeStoreAvailabilityDto) =>
+      apiClient
+        .put<StoreAvailabilityResultDto>(ENDPOINTS.STORE.AVAILABILITY, dto)
+        .then((r) => r.data),
+
+    close: (dto: CloseStoreDto = {}) =>
+      apiClient
+        .post<StoreAvailabilityResultDto>(ENDPOINTS.STORE.CLOSE, dto)
+        .then((r) => r.data),
+
+    reopen: () =>
+      apiClient
+        .post<StoreAvailabilityResultDto>(ENDPOINTS.STORE.REOPEN)
+        .then((r) => r.data),
+
+    getDeliverySettings: () =>
+      apiClient
+        .get<StoreDeliverySettingsDto>(ENDPOINTS.STORE.DELIVERY_SETTINGS)
+        .then((r) => r.data),
+
+    updateDeliverySettings: (dto: UpdateStoreDeliverySettingsDto) =>
+      apiClient
+        .put<StoreDeliverySettingsDto>(ENDPOINTS.STORE.DELIVERY_SETTINGS, dto)
+        .then((r) => r.data),
+
     uploadLogo: async (file: File) => {
-      const uploaded = await uploadFile(file, "store-logos");
+      const uploaded = await uploadFile(file, "StoreLogo");
       return apiClient
         .put<StoreProfileDto>(ENDPOINTS.STORE.LOGO, {
-          imageUrl: uploaded.url,
+          imageUrl: uploaded.url ?? undefined,
         } satisfies UpdateStoreImageDto)
         .then((r) => r.data);
     },
 
     uploadCover: async (file: File) => {
-      const uploaded = await uploadFile(file, "store-covers");
+      const uploaded = await uploadFile(file, "StoreCover");
       return apiClient
         .put<StoreProfileDto>(ENDPOINTS.STORE.COVER, {
-          imageUrl: uploaded.url,
+          imageUrl: uploaded.url ?? undefined,
         } satisfies UpdateStoreImageDto)
         .then((r) => r.data);
     },
@@ -198,7 +261,7 @@ export const storeApi = {
       apiClient
         .post<StoreTypeProfileDto>(ENDPOINTS.STORE.REQUEST_TYPE, {
           storeTypeId,
-        })
+        } satisfies RequestStoreTypeRequest)
         .then((r) => r.data),
 
     cancelApplication: (mappingId: string) =>
@@ -268,20 +331,38 @@ export const storeApi = {
   },
 
   // ═══════════════════════════════════════════════════════════════════
-  // PRODUCTS
+  // PRODUCTS & HANDLING PROFILES
   // ═══════════════════════════════════════════════════════════════════
   products: {
     list: (params?: {
+      MenuCategoryId?: string;
       menuCategoryId?: string;
+      IsAvailable?: boolean;
       isAvailable?: boolean;
+      IsFeatured?: boolean;
       isFeatured?: boolean;
+      Search?: string;
       search?: string;
+      SortBy?: string;
       sortBy?: string;
+      PageIndex?: number;
       pageIndex?: number;
+      PageSize?: number;
       pageSize?: number;
     }) =>
       apiClient
-        .get<PagedResult<ProductDto>>(ENDPOINTS.STORE.PRODUCTS, params)
+        .get<PagedResult<ProductDto>>(
+          ENDPOINTS.STORE.PRODUCTS,
+          toPascalParams(params, [
+            ["MenuCategoryId", "menuCategoryId"],
+            ["IsAvailable", "isAvailable"],
+            ["IsFeatured", "isFeatured"],
+            ["Search", "search"],
+            ["SortBy", "sortBy"],
+            ["PageIndex", "pageIndex"],
+            ["PageSize", "pageSize"],
+          ]),
+        )
         .then((r) => r.data),
 
     get: (productId: string) =>
@@ -302,7 +383,6 @@ export const storeApi = {
     remove: (productId: string) =>
       apiClient.delete<void>(ENDPOINTS.STORE.PRODUCT_BY_ID(productId)),
 
-    /** PATCH { isAvailable } */
     setAvailability: (productId: string, isAvailable: boolean) =>
       apiClient
         .patch<ProductDto>(ENDPOINTS.STORE.PRODUCT_AVAILABILITY(productId), {
@@ -310,7 +390,6 @@ export const storeApi = {
         } satisfies SetProductAvailabilityDto)
         .then((r) => r.data),
 
-    /** PATCH { isFeatured } */
     setFeatured: (productId: string, isFeatured: boolean) =>
       apiClient
         .patch<ProductDto>(ENDPOINTS.STORE.PRODUCT_FEATURED(productId), {
@@ -318,7 +397,6 @@ export const storeApi = {
         } satisfies SetProductFeaturedDto)
         .then((r) => r.data),
 
-    /** PATCH { discountedPrice } */
     setDiscount: (productId: string, discountedPrice: number | null) =>
       apiClient
         .patch<ProductDto>(ENDPOINTS.STORE.PRODUCT_DISCOUNT(productId), {
@@ -326,30 +404,36 @@ export const storeApi = {
         } satisfies SetProductDiscountDto)
         .then((r) => r.data),
 
-    /** Convenience */
     clearDiscount: (productId: string) =>
       apiClient
-        .patch<ProductDto>(ENDPOINTS.STORE.PRODUCT_DISCOUNT(productId), {
-          discountedPrice: null,
-        } satisfies SetProductDiscountDto)
+        .delete<ProductDto>(ENDPOINTS.STORE.PRODUCT_DISCOUNT(productId))
         .then((r) => r.data),
 
-    /** Two-step product image */
+    upsertHandlingProfile: (
+      productId: string,
+      dto: UpsertProductHandlingProfileDto,
+    ) =>
+      apiClient
+        .put<UpsertProductHandlingProfileDto>(
+          ENDPOINTS.STORE.PRODUCT_HANDLING_PROFILE(productId),
+          dto,
+        )
+        .then((r) => r.data),
+
     uploadImage: async (productId: string, file: File) => {
-      const uploaded = await uploadFile(file, "product-images");
+      const uploaded = await uploadFile(file, "Product", productId);
       return apiClient
         .put<ProductDto>(ENDPOINTS.STORE.PRODUCT_IMAGE(productId), {
-          imageUrl: uploaded.url,
-        } satisfies UpdateStoreImageDto)
+          imageUrl: uploaded.url ?? null,
+        } satisfies UpdateProductImageRequest)
         .then((r) => r.data);
     },
 
-    /** Sets the image URL directly */
     setImage: (productId: string, imageUrl: string) =>
       apiClient
         .put<ProductDto>(ENDPOINTS.STORE.PRODUCT_IMAGE(productId), {
           imageUrl,
-        } satisfies UpdateStoreImageDto)
+        } satisfies UpdateProductImageRequest)
         .then((r) => r.data),
   },
 
@@ -431,13 +515,11 @@ export const storeApi = {
     remove: (offerId: string) =>
       apiClient.delete<void>(ENDPOINTS.STORE.OFFER_BY_ID(offerId)),
 
-    /** PATCH /toggle */
     toggle: (offerId: string) =>
       apiClient
         .patch<OfferDto>(ENDPOINTS.STORE.OFFER_TOGGLE(offerId))
         .then((r) => r.data),
 
-    /** POST /products with { productId, quantity } */
     addProduct: (offerId: string, body: AddOfferProductRequest) =>
       apiClient
         .post<OfferDto>(ENDPOINTS.STORE.OFFER_ADD_PRODUCT(offerId), body)
@@ -478,7 +560,6 @@ export const storeApi = {
     remove: (couponId: string) =>
       apiClient.delete<void>(ENDPOINTS.STORE.COUPON_BY_ID(couponId)),
 
-    /** PATCH /toggle */
     toggle: (couponId: string) =>
       apiClient
         .patch<StoreCouponDto>(ENDPOINTS.STORE.COUPON_TOGGLE(couponId))
@@ -486,10 +567,10 @@ export const storeApi = {
   },
 
   // ═══════════════════════════════════════════════════════════════════
-  // ORDERS
+  // ORDERS (18-State StoreOrder Workflow)
   // ═══════════════════════════════════════════════════════════════════
   orders: {
-    list: (status?: OrderStatus) =>
+    list: (status?: StoreOrderStatus | string) =>
       apiClient
         .get<
           StoreOrderDto[]
@@ -506,58 +587,73 @@ export const storeApi = {
         .get<StoreOrderStatsDto>(ENDPOINTS.STORE_ORDERS.STATS)
         .then((r) => r.data),
 
-    scheduled: () =>
-      apiClient
-        .get<StoreOrderDto[]>(ENDPOINTS.STORE_ORDERS.SCHEDULED)
-        .then((r) => r.data),
-
-    // ── State transitions ────────────────────
     accept: (orderId: string) =>
       apiClient.post<void>(ENDPOINTS.STORE_ORDERS.ACCEPT(orderId)),
 
-    reject: (orderId: string, reason: string) =>
-      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.REJECT(orderId), {
-        reason,
-      } satisfies RejectOrderRequest),
+    reject: (orderId: string, reasonOrDto: RejectStoreOrderDto | string) => {
+      const dto: RejectStoreOrderDto =
+        typeof reasonOrDto === "string"
+          ? {
+              reason: "Other",
+              reasonDetails: reasonOrDto,
+              canSuggestAlternatives: false,
+            }
+          : reasonOrDto;
+      return apiClient.post<void>(ENDPOINTS.STORE_ORDERS.REJECT(orderId), dto);
+    },
 
-    cancel: (orderId: string, reason: string) =>
-      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.CANCEL(orderId), {
-        reason,
-      } satisfies CancelOrderRequest),
+    submitAlternatives: (
+      orderId: string,
+      alternatives: SubmitAlternativeItemDto[],
+    ) =>
+      apiClient.post<void>(
+        ENDPOINTS.STORE_ORDERS.ALTERNATIVES(orderId),
+        alternatives,
+      ),
 
+    startPreparation: (orderId: string) =>
+      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.PREPARATION_START(orderId)),
+
+    /** Alias of `startPreparation` */
     markPreparing: (orderId: string) =>
       apiClient.post<void>(ENDPOINTS.STORE_ORDERS.PREPARING(orderId)),
 
+    reportPreparationDelay: (orderId: string, dto: ReportPreparationDelayDto) =>
+      apiClient.post<void>(
+        ENDPOINTS.STORE_ORDERS.PREPARATION_DELAY(orderId),
+        dto,
+      ),
+
+    markReady: (orderId: string) =>
+      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.READY(orderId)),
+
+    /** Alias of `markReady` */
     readyForDriver: (orderId: string) =>
       apiClient.post<void>(ENDPOINTS.STORE_ORDERS.READY_FOR_DRIVER(orderId)),
 
-    pickedUp: (orderId: string) =>
-      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.PICKED_UP(orderId)),
+    confirmPickup: (orderId: string) =>
+      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.CONFIRM_PICKUP(orderId)),
 
-    outForDelivery: (orderId: string) =>
-      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.OUT_FOR_DELIVERY(orderId)),
+    completePickup: (orderId: string) =>
+      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.COMPLETE_PICKUP(orderId)),
 
-    /**
-     * PATCH /status
-     */
-    setStatus: (orderId: string, dto: UpdateOrderStatusDto) =>
-      apiClient.patch<void>(ENDPOINTS.STORE_ORDERS.SET_STATUS(orderId), dto),
+    // Store-owned delivery lifecycle
+    startDelivery: (orderId: string, dto: StartStoreDeliveryDto) =>
+      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.DELIVERY_START(orderId), dto),
 
-    // ── Scheduled-order handshake ──────────────────────────────────
-    confirmScheduled: (orderId: string) =>
-      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.CONFIRM_SCHEDULED(orderId)),
+    completeDelivery: (orderId: string) =>
+      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.DELIVERY_COMPLETE(orderId)),
 
-    cancelScheduled: (orderId: string, reason: string) =>
-      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.CANCEL_SCHEDULED(orderId), {
-        reason,
+    reportDeliveryIssue: (orderId: string, dto: ReportStoreDeliveryIssueDto) =>
+      apiClient.post<void>(
+        ENDPOINTS.STORE_ORDERS.DELIVERY_REPORT_ISSUE(orderId),
+        dto,
+      ),
+
+    cancel: (orderId: string, reason?: string) =>
+      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.CANCEL(orderId), {
+        reason: reason ?? null,
       } satisfies CancelOrderRequest),
-
-    // ── Customer-initiated cancellation (no body) ──────────────────
-    acceptCancellation: (orderId: string) =>
-      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.ACCEPT_CANCELLATION(orderId)),
-
-    rejectCancellation: (orderId: string) =>
-      apiClient.post<void>(ENDPOINTS.STORE_ORDERS.REJECT_CANCELLATION(orderId)),
   },
 
   // ═══════════════════════════════════════════════════════════════════
@@ -587,31 +683,30 @@ export const storeApi = {
   },
 
   // ═══════════════════════════════════════════════════════════════════
-  // CITY DELIVERY FEES
+  // COMMISSIONS (Store Owner)
   // ═══════════════════════════════════════════════════════════════════
-  cityDeliveryFees: {
-    list: () =>
+  commissions: {
+    list: (params?: CommissionQueryParams) =>
       apiClient
-        .get<StoreCityDeliveryFeeDto[]>(ENDPOINTS.STORE.CITY_DELIVERY_FEES)
+        .get<
+          PagedResult<CommissionDto>
+        >(ENDPOINTS.STORE.COMMISSIONS, params as Record<string, QueryValue>)
         .then((r) => r.data),
 
-    create: (dto: CreateStoreCityDeliveryFeeDto) =>
+    summary: (params?: { from?: string; to?: string }) =>
       apiClient
-        .post<StoreCityDeliveryFeeDto>(ENDPOINTS.STORE.CITY_DELIVERY_FEES, dto)
-        .then((r) => r.data),
-
-    update: (id: string, dto: UpdateStoreCityDeliveryFeeDto) =>
-      apiClient
-        .put<StoreCityDeliveryFeeDto>(
-          ENDPOINTS.STORE.CITY_DELIVERY_FEE_BY_ID(id),
-          dto,
+        .get<StoreCommissionSummaryDto>(
+          ENDPOINTS.STORE.COMMISSIONS_SUMMARY,
+          params,
         )
         .then((r) => r.data),
+  },
 
-    remove: (id: string) =>
-      apiClient.delete<void>(ENDPOINTS.STORE.CITY_DELIVERY_FEE_BY_ID(id)),
-
-    getCities: () =>
+  // ═══════════════════════════════════════════════════════════════════
+  // CITIES LOOKUP
+  // ═══════════════════════════════════════════════════════════════════
+  cities: {
+    lookup: () =>
       apiClient
         .get<CityListDto[]>(ENDPOINTS.BROWSE.CITIES_LOOKUP)
         .then((r) => r.data),
@@ -644,7 +739,17 @@ export const storeApi = {
   notifications: {
     list: (params?: NotificationFilterDto) =>
       apiClient
-        .get<PagedResult<NotificationDto>>(ENDPOINTS.NOTIFICATIONS.LIST, params)
+        .get<PagedResult<NotificationDto>>(
+          ENDPOINTS.NOTIFICATIONS.LIST,
+          toPascalParams(params as Record<string, unknown>, [
+            ["Type", "type"],
+            ["IsRead", "isRead"],
+            ["From", "from"],
+            ["To", "to"],
+            ["pageIndex", "pageIndex"],
+            ["pageSize", "pageSize"],
+          ]),
+        )
         .then((r) => r.data),
 
     unreadCount: () =>
@@ -687,16 +792,38 @@ export const storeApi = {
   // ═══════════════════════════════════════════════════════════════════
   chat: {
     listConversations: (params?: {
+      Status?: string;
       status?: string;
+      AdminId?: string;
+      UnassignedOnly?: boolean;
+      OnlyUnread?: boolean;
+      CustomerOrderId?: string;
+      StoreOrderId?: string;
+      Search?: string;
       search?: string;
+      SortBy?: string;
       sortBy?: string;
+      PageIndex?: number;
       pageIndex?: number;
+      PageSize?: number;
       pageSize?: number;
     }) =>
       apiClient
-        .get<
-          PagedResult<ConversationListItemDto>
-        >(ENDPOINTS.CHAT.CONVERSATIONS, params)
+        .get<PagedResult<ConversationListItemDto>>(
+          ENDPOINTS.CHAT.CONVERSATIONS,
+          toPascalParams(params, [
+            ["Status", "status"],
+            ["AdminId", "adminId"],
+            ["UnassignedOnly", "unassignedOnly"],
+            ["OnlyUnread", "onlyUnread"],
+            ["CustomerOrderId", "customerOrderId"],
+            ["StoreOrderId", "storeOrderId"],
+            ["Search", "search"],
+            ["SortBy", "sortBy"],
+            ["PageIndex", "pageIndex"],
+            ["PageSize", "pageSize"],
+          ]),
+        )
         .then((r) => r.data),
 
     getConversation: (id: string) =>
@@ -706,22 +833,38 @@ export const storeApi = {
 
     createConversation: (dto: CreateConversationDto) =>
       apiClient
-        .post<ConversationDto>(ENDPOINTS.CHAT.CONVERSATIONS, dto)
+        .post<ConversationCreatedDto>(ENDPOINTS.CHAT.CONVERSATIONS, dto)
         .then((r) => r.data),
 
     listMessages: (
       id: string,
       params?: {
+        Since?: string;
         since?: string;
+        Before?: string;
         before?: string;
-        messageType?: MessageType;
+        MessageType?: MessageType | string;
+        messageType?: MessageType | string;
+        Order?: string;
         order?: string;
+        PageIndex?: number;
         pageIndex?: number;
+        PageSize?: number;
         pageSize?: number;
       },
     ) =>
       apiClient
-        .get<PagedResult<MessageDto>>(ENDPOINTS.CHAT.MESSAGES(id), params)
+        .get<PagedResult<MessageDto>>(
+          ENDPOINTS.CHAT.MESSAGES(id),
+          toPascalParams(params, [
+            ["Since", "since"],
+            ["Before", "before"],
+            ["MessageType", "messageType"],
+            ["Order", "order"],
+            ["PageIndex", "pageIndex"],
+            ["PageSize", "pageSize"],
+          ]),
+        )
         .then((r) => r.data),
 
     sendMessage: (id: string, dto: SendMessageDto) =>
@@ -729,7 +872,6 @@ export const storeApi = {
         .post<MessageDto>(ENDPOINTS.CHAT.MESSAGES(id), dto)
         .then((r) => r.data),
 
-    /** Sends an attachment as a chat message */
     sendAttachment: async (
       id: string,
       file: File,
@@ -744,15 +886,14 @@ export const storeApi = {
         .then((r) => r.data);
     },
 
-    /** Upload-only */
     uploadOnly: async (
       id: string,
       file: File,
       messageType: MessageType = "Image",
     ) => {
       const formData = new FormData();
-      formData.append("file", file);
-      formData.append("messageType", messageType);
+      formData.append("File", file);
+      formData.append("MessageType", messageType);
 
       return apiClient
         .post<AttachmentUploadResultDto>(
@@ -762,11 +903,9 @@ export const storeApi = {
         .then((r) => r.data);
     },
 
-    /** POST /{id}/read — 204 no content. */
     markRead: (id: string) =>
       apiClient.post<void>(ENDPOINTS.CHAT.MARK_READ(id)),
 
-    /** POST /{id}/close — returns the updated ConversationDto. */
     close: (id: string, reason?: string) =>
       apiClient
         .post<ConversationDto>(ENDPOINTS.CHAT.CLOSE(id), {
@@ -781,28 +920,37 @@ export const storeApi = {
   },
 
   // ═══════════════════════════════════════════════════════════════════
-  // WALLET
+  // WALLET (Summary, Transactions, Withdrawals, Top-Up, PIN, Transfers)
   // ═══════════════════════════════════════════════════════════════════
   wallet: {
-    // ── Summary ────────────────────────────────────────────────────
     get: () =>
       apiClient
         .get<WalletSummaryDto>(ENDPOINTS.WALLET.SUMMARY)
         .then((r) => r.data),
 
-    // ── Transactions ───────────────────────────────────────────────
-    transactions: (params?: {
-      type?: string;
-      orderId?: string;
-      from?: string;
-      to?: string;
-      pageIndex?: number;
-      pageSize?: number;
-    }) =>
+    transactions: (
+      params?: WalletTransactionsQueryParams & {
+        type?: string;
+        from?: string;
+        to?: string;
+        pageIndex?: number;
+        pageSize?: number;
+      },
+    ) =>
       apiClient
-        .get<
-          PagedResult<WalletTransactionDto>
-        >(ENDPOINTS.WALLET.TRANSACTIONS, params)
+        .get<PagedResult<WalletTransactionDto>>(
+          ENDPOINTS.WALLET.TRANSACTIONS,
+          toPascalParams(params as Record<string, unknown>, [
+            ["Type", "type"],
+            ["CustomerOrderId", "customerOrderId"],
+            ["StoreOrderId", "storeOrderId"],
+            ["DeliveryTripId", "deliveryTripId"],
+            ["From", "from"],
+            ["To", "to"],
+            ["PageIndex", "pageIndex"],
+            ["PageSize", "pageSize"],
+          ]),
+        )
         .then((r) => r.data),
 
     transaction: (id: string) =>
@@ -810,54 +958,70 @@ export const storeApi = {
         .get<WalletTransactionDto>(ENDPOINTS.WALLET.TRANSACTION_BY_ID(id))
         .then((r) => r.data),
 
-    // ── Withdrawals ────────────────────────────────────────────────
-    withdrawals: (params?: {
-      status?: WithdrawalStatus;
-      from?: string;
-      to?: string;
-      pageIndex?: number;
-      pageSize?: number;
-    }) =>
+    withdrawals: (
+      params?: WithdrawalsQueryParams & {
+        status?: string;
+        from?: string;
+        to?: string;
+        pageIndex?: number;
+        pageSize?: number;
+      },
+    ) =>
       apiClient
-        .get<PagedResult<WithdrawalDto>>(ENDPOINTS.WALLET.WITHDRAWALS, params)
+        .get<PagedResult<WithdrawalDto>>(
+          ENDPOINTS.WALLET.WITHDRAWALS,
+          toPascalParams(params as Record<string, unknown>, [
+            ["Status", "status"],
+            ["From", "from"],
+            ["To", "to"],
+            ["PageIndex", "pageIndex"],
+            ["PageSize", "pageSize"],
+          ]),
+        )
         .then((r) => r.data),
 
-    /** POST /api/wallet/withdrawals */
     requestWithdrawal: (dto: RequestWithdrawalDto) =>
       apiClient
         .post<WithdrawalDto>(ENDPOINTS.WALLET.WITHDRAWALS, dto)
         .then((r) => r.data),
 
-    /** Cancel a pending withdrawal. */
     cancelWithdrawal: (id: string) =>
       apiClient
         .delete<WithdrawalDto>(ENDPOINTS.WALLET.WITHDRAWAL_BY_ID(id))
         .then((r) => r.data),
 
-    // ── Top-up / Deposit ───────────────────────────────────────────
-    /**
-     * GET /api/wallet/payment-numbers
-     */
     getPaymentNumbers: () =>
       apiClient
         .get<PaymentNumberDto[]>(ENDPOINTS.WALLET.PAYMENT_NUMBERS)
         .then((r) => r.data),
 
-    /**
-     * POST /api/wallet/topup
-     */
     submitTopUp: (dto: SubmitTopUpRequestDto) =>
       apiClient
         .post<TopUpRequestDto>(ENDPOINTS.WALLET.TOPUP, dto)
         .then((r) => r.data),
 
-    /** GET /api/wallet/topup */
-    getTopUps: (params?: TopUpFilterDto) =>
+    getTopUps: (
+      params?: TopUpFilterDto & {
+        status?: string;
+        from?: string;
+        to?: string;
+        pageIndex?: number;
+        pageSize?: number;
+      },
+    ) =>
       apiClient
-        .get<PagedResult<TopUpRequestDto>>(ENDPOINTS.WALLET.TOPUP, params)
+        .get<PagedResult<TopUpRequestDto>>(
+          ENDPOINTS.WALLET.TOPUP,
+          toPascalParams(params as Record<string, unknown>, [
+            ["Status", "status"],
+            ["From", "from"],
+            ["To", "to"],
+            ["PageIndex", "pageIndex"],
+            ["PageSize", "pageSize"],
+          ]),
+        )
         .then((r) => r.data),
 
-    /** GET /api/wallet/topup/{id} */
     getTopUpById: (id: string) =>
       apiClient
         .get<TopUpRequestDto>(ENDPOINTS.WALLET.TOPUP_BY_ID(id))
@@ -865,35 +1029,44 @@ export const storeApi = {
   },
 
   // ═══════════════════════════════════════════════════════════════════
-  // FILES
+  // MEDIA / FILES
   // ═══════════════════════════════════════════════════════════════════
   files: {
-    upload: (file: File, category: FileCategory = "general") =>
-      uploadFile(file, category),
+    list: (params?: { pageIndex?: number; pageSize?: number }) =>
+      apiClient
+        .get<MediaListResultDto>(ENDPOINTS.FILES.LIST, params)
+        .then((r) => r.data),
+
+    info: (mediaId: string) =>
+      apiClient
+        .get<MediaInfoDto>(ENDPOINTS.FILES.BY_ID(mediaId))
+        .then((r) => r.data),
+
+    upload: (
+      file: File,
+      category: MediaPurpose | string = "General",
+      entityId?: string,
+    ) => uploadFile(file, category, entityId),
 
     uploadMany: async (
       files: File[],
-      category: FileCategory = "general",
-    ): Promise<MultipleFileUploadResultDto> => {
+      category: MediaPurpose | string = "General",
+      entityId?: string,
+    ): Promise<MediaBulkResultDto> => {
       const formData = new FormData();
-      // Server parameter is `List<IFormFile> files` → field name = "files"
       files.forEach((f) => formData.append("files", f));
 
-      const url =
-        ENDPOINTS.FILES.UPLOAD_MULTIPLE +
-        `?category=${encodeURIComponent(category)}`;
+      const url = withQuery(ENDPOINTS.FILES.UPLOAD_MULTIPLE, {
+        category,
+        entityId,
+      });
 
       return apiClient
-        .post<MultipleFileUploadResultDto>(url, formData)
+        .post<MediaBulkResultDto>(url, formData)
         .then((r) => r.data);
     },
 
-    remove: (relativePath: string) =>
-      apiClient.delete<void>(ENDPOINTS.FILES.DELETE(relativePath)),
-
-    info: (relativePath: string) =>
-      apiClient
-        .get<FileInfoDto>(ENDPOINTS.FILES.INFO(relativePath))
-        .then((r) => r.data),
+    remove: (mediaId: string) =>
+      apiClient.delete<void>(ENDPOINTS.FILES.DELETE(mediaId)),
   },
 };

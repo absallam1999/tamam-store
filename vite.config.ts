@@ -23,9 +23,9 @@ export default defineConfig({
     open: true,
     proxy: {
       "/api": {
-        target: "https://dist.tamamapp.net",
-        changeOrigin: true,
-        secure: false,
+          target: "https://dist.tamamapp.net",  
+          changeOrigin: true,
+          secure: true,
         configure: (proxy) => {
           proxy.on("error", (err) => {
             console.log("proxy error", err);

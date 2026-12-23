@@ -10,7 +10,11 @@ import {
   useSetProductAvailability,
   useDeleteProduct,
 } from "@shared/hooks/useStoreProducts";
-import type { ProductDto, MenuCategoryDto } from "@shared/types";
+import type {
+  ProductDto,
+  MenuCategoryDto,
+  TemperatureClass,
+} from "@shared/types";
 import { getProductImage } from "@/shared/utils/Parser";
 import { useStore } from "@/app/providers/StoreProvider";
 
@@ -31,6 +35,7 @@ const t = {
   categories: { ar: "تصنيفات", en: "Categories" },
   allCategories: { ar: "جميع التصنيفات", en: "All Categories" },
   searchPlaceholder: { ar: "بحث عن منتج...", en: "Search products..." },
+  clearSearch: { ar: "مسح البحث", en: "Clear search" },
   available: { ar: "متاح", en: "Available" },
   unavailable: { ar: "غير متاح", en: "Unavailable" },
   discount: { ar: "خصم", en: "Off" },
@@ -66,22 +71,42 @@ const t = {
   addItem: { ar: "أضف منتجاً إلى القائمة", en: "Add an item to your menu" },
 };
 
+const TEMPERATURE_LABELS: Record<TemperatureClass, { ar: string; en: string }> =
+  {
+    Ambient: { ar: "عادي", en: "Ambient" },
+    Hot: { ar: "ساخن", en: "Hot" },
+    Chilled: { ar: "مبرد", en: "Chilled" },
+    Frozen: { ar: "مجمد", en: "Frozen" },
+    Fragile: { ar: "قابل للكسر", en: "Fragile" },
+    SpecialHandling: { ar: "عناية خاصة", en: "Special" },
+  };
+
 // ============================================
 // Helpers
 // ============================================
 
 const getProductDisplayName = (product: ProductDto, isAr: boolean): string =>
-  (isAr ? product.nameAr : product.nameEn) ?? "";
+  (isAr ? product.nameAr : product.nameEn) ||
+  product.nameEn ||
+  product.nameAr ||
+  "";
 
 const getProductDisplayDescription = (
   product: ProductDto,
   isAr: boolean,
-): string | undefined => (isAr ? product.descriptionAr : product.descriptionEn);
+): string | undefined =>
+  (isAr ? product.descriptionAr : product.descriptionEn) ||
+  product.descriptionEn ||
+  product.descriptionAr;
 
 const getCategoryDisplayName = (
   category: MenuCategoryDto,
   isAr: boolean,
-): string => (isAr ? category.nameAr : category.nameEn) ?? "";
+): string =>
+  (isAr ? category.nameAr : category.nameEn) ||
+  category.nameEn ||
+  category.nameAr ||
+  "";
 
 // ============================================
 // Delete Confirm Modal
@@ -94,100 +119,117 @@ const DeleteConfirmModal: React.FC<{
   isDeleting: boolean;
   isAr: boolean;
   lang: (obj: { ar: string; en: string }) => string;
-}> = ({ name, onConfirm, onCancel, isDeleting, lang }) => (
-  <div
-    className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in"
-    onClick={onCancel}
-  >
+}> = ({ name, onConfirm, onCancel, isDeleting, isAr, lang }) => {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isDeleting) {
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onCancel, isDeleting]);
+
+  return (
     <div
-      className="bg-white dark:bg-surface-900 p-6 rounded-2xl max-w-sm w-full animate-scale-in border border-surface-200 dark:border-surface-800 shadow-2xl"
-      onClick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+      dir={isAr ? "rtl" : "ltr"}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in"
+      onClick={() => !isDeleting && onCancel()}
     >
-      <div className="w-12 h-12 rounded-full bg-error-100 dark:bg-error-500/10 flex items-center justify-center mb-4 mx-auto">
-        <svg
-          className="w-6 h-6 text-error-500"
-          fill="none"
-          viewBox="0 0 24 24"
-          strokeWidth={1.5}
-          stroke="currentColor"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"
-          />
-        </svg>
-      </div>
-      <h4 className="text-lg font-semibold text-surface-900 dark:text-white mb-2 text-center">
-        {lang(t.deleteConfirm)}
-      </h4>
-      <p className="text-sm text-surface-500 dark:text-surface-400 mb-6 text-center">
-        {lang(t.deleteConfirmDesc)} "{name}"? {lang(t.deleteWarning)}
-      </p>
-      <div className="flex gap-3">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="flex-1 px-4 py-3 rounded-xl text-sm font-semibold bg-surface-100 dark:bg-surface-800 text-surface-700 dark:text-surface-300 hover:bg-surface-200 dark:hover:bg-surface-700 transition-colors"
-        >
-          {lang(t.cancel)}
-        </button>
-        <button
-          type="button"
-          onClick={onConfirm}
-          disabled={isDeleting}
-          className={cn(
-            "flex-1 px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200",
-            "bg-error-600 text-white hover:bg-error-700 active:scale-[0.98]",
-            "dark:bg-error-500 dark:hover:bg-error-600",
-            "shadow-sm hover:shadow-md",
-            "disabled:opacity-50 disabled:cursor-not-allowed",
-            "flex items-center justify-center gap-2",
-          )}
-        >
-          {isDeleting ? (
-            <svg
-              className="w-4 h-4 animate-spin"
-              fill="none"
-              viewBox="0 0 24 24"
-            >
-              <circle
-                className="opacity-25"
-                cx="12"
-                cy="12"
-                r="10"
-                stroke="currentColor"
-                strokeWidth="4"
-              />
-              <path
-                className="opacity-75"
-                fill="currentColor"
-                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-              />
-            </svg>
-          ) : (
-            <>
+      <div
+        className="bg-white dark:bg-surface-900 p-6 rounded-2xl max-w-sm w-full animate-scale-in border border-surface-200 dark:border-surface-800 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-12 h-12 rounded-full bg-error-100 dark:bg-error-500/10 flex items-center justify-center mb-4 mx-auto">
+          <svg
+            className="w-6 h-6 text-error-500"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={1.5}
+            stroke="currentColor"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"
+            />
+          </svg>
+        </div>
+        <h4 className="text-lg font-semibold text-surface-900 dark:text-white mb-2 text-center">
+          {lang(t.deleteConfirm)}
+        </h4>
+        <p className="text-sm text-surface-500 dark:text-surface-400 mb-6 text-center">
+          {lang(t.deleteConfirmDesc)} &ldquo;{name}&rdquo;?{" "}
+          {lang(t.deleteWarning)}
+        </p>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={isDeleting}
+            className="flex-1 px-4 py-3 rounded-xl text-sm font-semibold bg-surface-100 dark:bg-surface-800 text-surface-700 dark:text-surface-300 hover:bg-surface-200 dark:hover:bg-surface-700 transition-colors disabled:opacity-50"
+          >
+            {lang(t.cancel)}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={isDeleting}
+            className={cn(
+              "flex-1 px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200",
+              "bg-error-600 text-white hover:bg-error-700 active:scale-[0.98]",
+              "dark:bg-error-500 dark:hover:bg-error-600",
+              "shadow-sm hover:shadow-md",
+              "disabled:opacity-50 disabled:cursor-not-allowed",
+              "flex items-center justify-center gap-2",
+            )}
+          >
+            {isDeleting ? (
               <svg
-                className="w-4 h-4"
+                className="w-4 h-4 animate-spin"
                 fill="none"
                 viewBox="0 0 24 24"
-                strokeWidth={2}
-                stroke="currentColor"
               >
+                <circle
+                  className="opacity-25"
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  stroke="currentColor"
+                  strokeWidth="4"
+                />
                 <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"
+                  className="opacity-75"
+                  fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
                 />
               </svg>
-              {lang(t.delete)}
-            </>
-          )}
-        </button>
+            ) : (
+              <>
+                <svg
+                  className="w-4 h-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  strokeWidth={2}
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"
+                  />
+                </svg>
+                {lang(t.delete)}
+              </>
+            )}
+          </button>
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 // ============================================
 // MenuPage — Main Component
@@ -205,6 +247,7 @@ export const MenuPage: React.FC = () => {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductDto | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   const pillsScrollRef = useRef<HTMLDivElement>(null);
   const [canScrollStart, setCanScrollStart] = useState(false);
@@ -220,14 +263,23 @@ export const MenuPage: React.FC = () => {
   const {
     data: productsPage,
     isLoading: productsLoading,
+    isFetching: productsFetching,
     refetch,
-  } = useStoreProducts(undefined, 1, 100);
+  } = useStoreProducts({ pageIndex: 1, pageSize: 100 });
   const products = productsPage?.items ?? [];
 
   const setAvailability = useSetProductAvailability();
   const deleteProduct = useDeleteProduct();
 
   const isLoading = categoriesLoading || productsLoading;
+
+  const categoryMap = useMemo(() => {
+    const map = new Map<string, MenuCategoryDto>();
+    for (const cat of categories) {
+      map.set(cat.id, cat);
+    }
+    return map;
+  }, [categories]);
 
   const updateScrollState = useCallback(() => {
     const el = pillsScrollRef.current;
@@ -290,15 +342,14 @@ export const MenuPage: React.FC = () => {
     if (activeCategory !== "all") {
       filtered = filtered.filter((p) => p.menuCategoryId === activeCategory);
     }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
       filtered = filtered.filter(
         (p) =>
           p.nameAr?.toLowerCase().includes(q) ||
           p.nameEn?.toLowerCase().includes(q) ||
           p.descriptionAr?.toLowerCase().includes(q) ||
-          p.descriptionEn?.toLowerCase().includes(q) ||
-          p.sku?.toLowerCase().includes(q),
+          p.descriptionEn?.toLowerCase().includes(q),
       );
     }
     return filtered;
@@ -461,7 +512,7 @@ export const MenuPage: React.FC = () => {
   return (
     <div
       className={cn(
-        "space-y-6 animate-fade-in pb-12 w-full min-w-0 max-w-full overflow-x-hidden",
+        "space-y-6 animate-fade-in pb-12 w-full min-w-0 max-w-full overflow-x-clip",
         isAr ? "text-right" : "text-left",
       )}
       dir={isAr ? "rtl" : "ltr"}
@@ -480,11 +531,14 @@ export const MenuPage: React.FC = () => {
           <button
             type="button"
             onClick={() => refetch()}
-            disabled={isLoading}
+            disabled={isLoading || productsFetching}
             className="btn btn-ghost btn-sm"
           >
             <svg
-              className={cn("w-4 h-4", isLoading && "animate-spin")}
+              className={cn(
+                "w-4 h-4",
+                (isLoading || productsFetching) && "animate-spin",
+              )}
               fill="none"
               viewBox="0 0 24 24"
               strokeWidth={2}
@@ -523,9 +577,9 @@ export const MenuPage: React.FC = () => {
 
       {/* Stats Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        {statsCards.map((card, idx) => (
+        {statsCards.map((card) => (
           <div
-            key={idx}
+            key={card.label}
             className="bg-white dark:bg-surface-900 rounded-2xl border border-surface-200 dark:border-surface-800 p-4 shadow-sm hover:shadow-md transition-shadow min-w-0"
           >
             <div className="flex items-center gap-3 min-w-0">
@@ -588,6 +642,7 @@ export const MenuPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setSearchQuery("")}
+              aria-label={lang(t.clearSearch)}
               className={cn(
                 "absolute top-1/2 -translate-y-1/2 p-1 rounded-lg text-surface-400 hover:text-surface-600 dark:hover:text-surface-200 hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors",
                 isAr ? "left-2" : "right-2",
@@ -786,7 +841,7 @@ export const MenuPage: React.FC = () => {
             {lang(t.noItems)}
           </p>
           <p className="text-sm text-surface-400 dark:text-surface-500 max-w-sm">
-            {searchQuery || activeCategory !== "all"
+            {searchQuery.trim() || activeCategory !== "all"
               ? lang(t.noSearchResults)
               : lang(t.noItemsYet)}
           </p>
@@ -829,8 +884,17 @@ export const MenuPage: React.FC = () => {
               product,
               isAr,
             );
+            const matchedCategory = product.menuCategoryId
+              ? categoryMap.get(product.menuCategoryId)
+              : undefined;
+            const categoryLabel = matchedCategory
+              ? getCategoryDisplayName(matchedCategory, isAr)
+              : product.categoryName;
+            const showImage = !!product.imageUrl && !failedImages[product.id];
             const isProcessing =
               togglingId === product.id || deletingId === product.id;
+            const tempClass = product.handlingProfile?.temperatureClass;
+            const showTempBadge = tempClass && tempClass !== "Ambient";
 
             return (
               <div
@@ -843,15 +907,18 @@ export const MenuPage: React.FC = () => {
               >
                 {/* Image */}
                 <div className="relative aspect-[4/3] bg-surface-100 dark:bg-surface-800 overflow-hidden">
-                  {product.imageUrl ? (
+                  {showImage ? (
                     <img
                       src={getProductImage(product, store?.id, "medium")}
                       alt={displayName}
                       loading="lazy"
                       className="w-full h-full object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = "none";
-                      }}
+                      onError={() =>
+                        setFailedImages((prev) => ({
+                          ...prev,
+                          [product.id]: true,
+                        }))
+                      }
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-surface-100 dark:bg-surface-800">
@@ -873,8 +940,7 @@ export const MenuPage: React.FC = () => {
 
                   <span
                     className={cn(
-                      "absolute top-3 px-2.5 py-1 rounded-full text-[10px] font-semibold border",
-                      isAr ? "right-3" : "left-3",
+                      "absolute top-3 start-3 px-2.5 py-1 rounded-full text-[10px] font-semibold border",
                       product.isAvailable
                         ? "bg-success-50 text-success-700 border-success-200 dark:bg-success-500/10 dark:text-success-400 dark:border-success-500/20"
                         : "bg-surface-100 text-surface-500 border-surface-200 dark:bg-surface-800 dark:text-surface-400 dark:border-surface-700",
@@ -884,23 +950,26 @@ export const MenuPage: React.FC = () => {
                       ? lang(t.available)
                       : lang(t.unavailable)}
                   </span>
-                  {hasDiscount && (
-                    <span
-                      className={cn(
-                        "absolute top-3 px-2 py-0.5 rounded-full text-[10px] font-bold bg-error-500 text-white",
-                        isAr ? "left-3" : "right-3",
-                      )}
-                    >
-                      {discountPercent}% {lang(t.discount)}
-                    </span>
-                  )}
+
+                  <div className="absolute top-3 end-3 flex flex-col items-end gap-1.5">
+                    {hasDiscount && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-error-500 text-white shadow-sm">
+                        {discountPercent}% {lang(t.discount)}
+                      </span>
+                    )}
+                    {product.isFeatured && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-warning-500 text-white shadow-sm">
+                        {lang(t.featured)}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Content */}
                 <div className="p-4 flex flex-col flex-1 min-w-0">
-                  {product.categoryName && (
+                  {categoryLabel && (
                     <p className="text-[11px] font-semibold text-primary-600 dark:text-primary-400 mb-1 truncate">
-                      {product.categoryName}
+                      {categoryLabel}
                     </p>
                   )}
                   <h3 className="text-sm font-semibold text-surface-900 dark:text-surface-100 mb-1 line-clamp-1">
@@ -911,21 +980,28 @@ export const MenuPage: React.FC = () => {
                       {displayDescription}
                     </p>
                   )}
-                  <div className="flex items-center gap-2 text-xs text-surface-400 dark:text-surface-500 mb-3">
-                    <svg
-                      className="w-3.5 h-3.5 flex-shrink-0"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      strokeWidth={1.5}
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"
-                      />
-                    </svg>
-                    {product.preparationTimeMinutes} {lang(t.minutes)}
+                  <div className="flex items-center justify-between gap-2 text-xs text-surface-400 dark:text-surface-500 mb-3">
+                    <div className="flex items-center gap-1.5">
+                      <svg
+                        className="w-3.5 h-3.5 flex-shrink-0"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        strokeWidth={1.5}
+                        stroke="currentColor"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"
+                        />
+                      </svg>
+                      {product.preparationTimeMinutes} {lang(t.minutes)}
+                    </div>
+                    {showTempBadge && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-info-50 text-info-700 dark:bg-info-500/10 dark:text-info-400">
+                        {lang(TEMPERATURE_LABELS[tempClass])}
+                      </span>
+                    )}
                   </div>
                   <div className="flex-1" />
                   <div className="flex items-center justify-between pt-3 border-t border-surface-100 dark:border-surface-800">
@@ -941,7 +1017,7 @@ export const MenuPage: React.FC = () => {
                         </div>
                       ) : (
                         <span className="text-base font-bold text-surface-900 dark:text-surface-100">
-                          {formatCurrency(product.price)}
+                          {formatCurrency(displayPrice)}
                         </span>
                       )}
                     </div>
@@ -950,17 +1026,22 @@ export const MenuPage: React.FC = () => {
                         type="button"
                         onClick={() => handleToggleAvailability(product)}
                         disabled={isProcessing}
-                        className={cn(
-                          "p-2 rounded-xl transition-colors",
+                        aria-label={
                           product.isAvailable
-                            ? "text-success-600 hover:bg-success-50 dark:text-success-400 dark:hover:bg-success-500/10"
-                            : "text-surface-400 hover:bg-surface-100 dark:hover:bg-surface-800",
-                        )}
+                            ? lang(t.unavailable)
+                            : lang(t.available)
+                        }
                         title={
                           product.isAvailable
                             ? lang(t.unavailable)
                             : lang(t.available)
                         }
+                        className={cn(
+                          "p-2 rounded-xl transition-colors disabled:opacity-50",
+                          product.isAvailable
+                            ? "text-success-600 hover:bg-success-50 dark:text-success-400 dark:hover:bg-success-500/10"
+                            : "text-surface-400 hover:bg-surface-100 dark:hover:bg-surface-800",
+                        )}
                       >
                         {togglingId === product.id ? (
                           <svg
@@ -1022,8 +1103,9 @@ export const MenuPage: React.FC = () => {
                         onClick={() =>
                           navigate(`/dashboard/menu/${product.id}`)
                         }
-                        className="p-2 rounded-xl text-surface-400 hover:text-primary-600 hover:bg-primary-50 dark:hover:text-primary-400 dark:hover:bg-primary-500/10 transition-colors"
+                        aria-label={lang(t.edit)}
                         title={lang(t.edit)}
+                        className="p-2 rounded-xl text-surface-400 hover:text-primary-600 hover:bg-primary-50 dark:hover:text-primary-400 dark:hover:bg-primary-500/10 transition-colors"
                       >
                         <svg
                           className="w-4 h-4"
@@ -1042,8 +1124,10 @@ export const MenuPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(product)}
-                        className="p-2 rounded-xl text-surface-400 hover:text-error-600 hover:bg-error-50 dark:hover:text-error-400 dark:hover:bg-error-500/10 transition-colors"
+                        disabled={isProcessing}
+                        aria-label={lang(t.delete)}
                         title={lang(t.delete)}
+                        className="p-2 rounded-xl text-surface-400 hover:text-error-600 hover:bg-error-50 dark:hover:text-error-400 dark:hover:bg-error-500/10 transition-colors disabled:opacity-50"
                       >
                         <svg
                           className="w-4 h-4"
@@ -1065,6 +1149,7 @@ export const MenuPage: React.FC = () => {
               </div>
             );
           })}
+
           {/* Add Item Card */}
           <button
             type="button"

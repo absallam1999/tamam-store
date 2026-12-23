@@ -18,6 +18,7 @@ import { useAuth } from "@app/providers/AuthProvider";
 import { useTheme } from "@app/providers/ThemeProvider";
 import { useLanguage } from "@shared/hooks/useLanguage";
 import { useStore } from "@app/providers/StoreProvider";
+import { useChatUnreadCount } from "@shared/hooks/useStoreSupport";
 import { LanguageSwitcher } from "@shared/components/LanguageSwitcher";
 import { PageLoader } from "@shared/components/PageLoader";
 import { useToast } from "@shared/components/Toaster";
@@ -102,7 +103,10 @@ const Icon: React.FC<{ children: ReactNode; className?: string }> = ({
 // Navigation Items
 // ============================================
 
-const createMainNavItems = (pendingOrdersCount: number): NavItem[] => [
+const createMainNavItems = (
+  activeOrdersCount: number,
+  unreadSupportCount: number,
+): NavItem[] => [
   {
     to: "/dashboard",
     labelAr: "لوحة التحكم",
@@ -122,7 +126,7 @@ const createMainNavItems = (pendingOrdersCount: number): NavItem[] => [
     to: "/dashboard/orders",
     labelAr: "الطلبات",
     labelEn: "Orders",
-    badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
+    badge: activeOrdersCount > 0 ? activeOrdersCount : undefined,
     icon: (
       <Icon>
         <path
@@ -212,6 +216,7 @@ const createMainNavItems = (pendingOrdersCount: number): NavItem[] => [
     to: "/dashboard/support",
     labelAr: "الدعم الفنى",
     labelEn: "Technical Support",
+    badge: unreadSupportCount > 0 ? unreadSupportCount : undefined,
     icon: (
       <Icon>
         <path
@@ -300,14 +305,16 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   const { data: orderStats } = useStoreOrderStats();
   const { data: unreadData } = useUnreadCount();
+  const { data: chatUnreadData } = useChatUnreadCount();
 
-  const pendingOrdersCount = orderStats?.pendingOrders ?? 0;
+  const activeOrdersCount = orderStats?.acceptedOrders ?? 0;
+  const unreadSupportCount = chatUnreadData?.totalUnread ?? 0;
   const unreadNotifications = unreadData?.total ?? 0;
 
   // Stable arrays — only recompute when the counts actually change.
   const mainNavItems = useMemo(
-    () => createMainNavItems(pendingOrdersCount),
-    [pendingOrdersCount],
+    () => createMainNavItems(activeOrdersCount, unreadSupportCount),
+    [activeOrdersCount, unreadSupportCount],
   );
   const bottomNavItems = useMemo(
     () => createBottomNavItems(unreadNotifications),
@@ -359,9 +366,9 @@ const Sidebar: React.FC<SidebarProps> = ({
   }, [isMobile, collapsed, setMobileOpen, setCollapsed]);
 
   const getIndicatorColor = useCallback((to: string): string => {
-    if (to === "/dashboard/orders") return "bg-warning-500";
+    if (to === "/dashboard/orders") return "bg-primary-500";
     if (to === "/dashboard/notifications") return "bg-error-500";
-    if (to === "/dashboard/support") return "bg-primary-500";
+    if (to === "/dashboard/support") return "bg-warning-500";
     return "bg-primary-500";
   }, []);
 
@@ -787,7 +794,7 @@ const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
   return (
     <header
       className={cn(
-        "h-16 sticky top-0 z-30 bg-surface-50/80 dark:bg-surface-950/80 backdrop-blur-xl backdrop-saturate-150",
+        "h-16 flex-shrink-0 sticky top-0 z-30 bg-surface-50/80 dark:bg-surface-950/80 backdrop-blur-xl backdrop-saturate-150",
         "border-b border-surface-200/50 dark:border-surface-800/50",
         "flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 lg:px-6 transition-all duration-300",
       )}
@@ -1324,8 +1331,9 @@ const StoreTypeSelectionModal: React.FC<{
     useAvailableStoreTypes(storeCategoryId);
 
   const addStoreType = useAddStoreType();
-  const [selectedTypeId, setSelectedTypeId] = useState<string>("");
+  const [selectedTypeIds, setSelectedTypeIds] = useState<string[]>([]);
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const totalPages = Math.max(
     1,
@@ -1343,10 +1351,22 @@ const StoreTypeSelectionModal: React.FC<{
     [safePage, totalPages],
   );
 
-  // Reset to page 1 when modal opens or category changes
+  // Reset pagination and selection when modal opens or category changes
   useEffect(() => {
-    if (isOpen) setCurrentPage(1);
+    if (isOpen) {
+      setCurrentPage(1);
+      setSelectedTypeIds([]);
+    }
   }, [isOpen, storeCategoryId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isSubmitting) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isSubmitting, onClose]);
 
   if (!isOpen) return null;
 
@@ -1359,28 +1379,74 @@ const StoreTypeSelectionModal: React.FC<{
     availableTypes.length,
   );
 
+  const toggleTypeSelection = (typeId: string) => {
+    if (isSubmitting) return;
+    setSelectedTypeIds((prev) =>
+      prev.includes(typeId)
+        ? prev.filter((id) => id !== typeId)
+        : [...prev, typeId],
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTypeId) {
+    if (selectedTypeIds.length === 0) {
       toast.error(
-        isAr ? "يرجى اختيار نوع المتجر" : "Please select a store type",
+        isAr
+          ? "يرجى اختيار نوع واحد على الأقل"
+          : "Please select at least one store type",
       );
       return;
     }
 
-    try {
-      await addStoreType.mutateAsync(selectedTypeId);
+    setIsSubmitting(true);
+    const failedIds: string[] = [];
+    let addedCount = 0;
+
+    for (const typeId of selectedTypeIds) {
+      try {
+        await addStoreType.mutateAsync(typeId);
+        addedCount++;
+      } catch {
+        failedIds.push(typeId);
+      }
+    }
+
+    setIsSubmitting(false);
+
+    if (addedCount > 0 && failedIds.length === 0) {
       toast.success(
-        isAr ? "تم إضافة نوع المتجر بنجاح" : "Store type added successfully",
+        isAr
+          ? addedCount === 1
+            ? "تم إضافة نوع المتجر بنجاح"
+            : `تم إضافة ${addedCount} أنواع متجر بنجاح`
+          : addedCount === 1
+            ? "Store type added successfully"
+            : `${addedCount} store types added successfully`,
       );
+      setSelectedTypeIds([]);
       onComplete();
-    } catch {
-      toast.error(isAr ? "فشل إضافة نوع المتجر" : "Failed to add store type");
+    } else if (addedCount > 0 && failedIds.length > 0) {
+      setSelectedTypeIds(failedIds);
+      toast.error(
+        isAr
+          ? `تمت إضافة ${addedCount} وفشل ${failedIds.length}`
+          : `Added ${addedCount}, failed ${failedIds.length}`,
+      );
+    } else {
+      toast.error(
+        isAr ? "فشل إضافة أنواع المتجر" : "Failed to add store types",
+      );
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-fade-in">
+    <div
+      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-fade-in"
+      onClick={() => !isSubmitting && onClose()}
+      role="dialog"
+      aria-modal="true"
+    >
       <div
         className="w-full max-w-md rounded-2xl overflow-hidden animate-fade-in-scale bg-white dark:bg-surface-900 border border-surface-200 dark:border-surface-800 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -1404,21 +1470,23 @@ const StoreTypeSelectionModal: React.FC<{
             </div>
             <div className="flex-1 min-w-0">
               <h3 className="text-lg font-bold text-surface-900 dark:text-white">
-                {isAr ? "اختر نوع المتجر" : "Select Store Type"}
+                {isAr ? "اختر أنواع المتجر" : "Select Store Types"}
               </h3>
               <p className="text-xs text-surface-500 dark:text-surface-400">
                 {hasCategory && storeCategoryName
                   ? isAr
-                    ? `التصنيف: ${storeCategoryName}`
-                    : `Category: ${storeCategoryName}`
+                    ? `التصنيف: ${storeCategoryName} • يمكنك اختيار أكثر من نوع`
+                    : `Category: ${storeCategoryName} • Multi-select enabled`
                   : isAr
                     ? "يرجى اختيار نوع المتجر للمتابعة"
-                    : "Please select a store type to continue"}
+                    : "Please select one or more store types to continue"}
               </p>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 rounded-xl text-surface-400 hover:text-surface-600 dark:text-surface-500 dark:hover:text-surface-300 hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors flex-shrink-0"
+              disabled={isSubmitting}
+              className="p-2 rounded-xl text-surface-400 hover:text-surface-600 dark:text-surface-500 dark:hover:text-surface-300 hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors flex-shrink-0 disabled:opacity-50"
               aria-label={isAr ? "إغلاق" : "Close"}
             >
               <svg
@@ -1500,70 +1568,114 @@ const StoreTypeSelectionModal: React.FC<{
             </div>
           ) : (
             <div className="space-y-3">
-              {/* Count summary when paginated */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between px-1 text-[11px] font-medium text-surface-500 dark:text-surface-400">
-                  <span>
-                    {isAr
-                      ? `عرض ${rangeStart}–${rangeEnd} من ${availableTypes.length}`
-                      : `Showing ${rangeStart}–${rangeEnd} of ${availableTypes.length}`}
-                  </span>
+              {/* Selection summary + pagination info */}
+              <div className="flex items-center justify-between px-1 text-[11px] font-medium text-surface-500 dark:text-surface-400">
+                <div className="flex items-center gap-2">
+                  {selectedTypeIds.length > 0 ? (
+                    <>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-100 dark:bg-primary-500/15 text-primary-700 dark:text-primary-300 font-semibold">
+                        {isAr
+                          ? `تم تحديد ${selectedTypeIds.length}`
+                          : `${selectedTypeIds.length} selected`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTypeIds([])}
+                        disabled={isSubmitting}
+                        className="text-surface-400 hover:text-error-500 dark:hover:text-error-400 transition-colors"
+                      >
+                        {isAr ? "مسح" : "Clear"}
+                      </button>
+                    </>
+                  ) : totalPages > 1 ? (
+                    <span>
+                      {isAr
+                        ? `عرض ${rangeStart}–${rangeEnd} من ${availableTypes.length}`
+                        : `Showing ${rangeStart}–${rangeEnd} of ${availableTypes.length}`}
+                    </span>
+                  ) : null}
+                </div>
+                {totalPages > 1 && (
                   <span>
                     {isAr
                       ? `صفحة ${safePage} من ${totalPages}`
                       : `Page ${safePage} of ${totalPages}`}
                   </span>
-                </div>
-              )}
+                )}
+              </div>
 
               {/* 4 types per page */}
               <div className="space-y-2">
-                {paginatedTypes.map((type) => (
-                  <button
-                    key={type.id}
-                    type="button"
-                    onClick={() => setSelectedTypeId(type.id)}
-                    className={cn(
-                      "w-full p-3.5 rounded-xl border-2 transition-all duration-200",
-                      selectedTypeId === type.id
-                        ? "border-primary-500 bg-primary-50 dark:bg-primary-500/10 shadow-sm shadow-primary-500/10"
-                        : "border-surface-200 dark:border-surface-700 hover:border-primary-300 dark:hover:border-primary-700 hover:bg-surface-50 dark:hover:bg-surface-800/50",
-                      isAr ? "text-right" : "text-left",
-                    )}
-                  >
-                    <div className="flex items-center gap-3">
-                      {type.iconUrl && (
-                        <img
-                          src={type.iconUrl}
-                          alt={isAr ? type.nameAr : type.nameEn}
-                          className="w-8 h-8 rounded-lg object-cover flex-shrink-0"
-                        />
+                {paginatedTypes.map((type) => {
+                  const isSelected = selectedTypeIds.includes(type.id);
+                  return (
+                    <button
+                      key={type.id}
+                      type="button"
+                      onClick={() => toggleTypeSelection(type.id)}
+                      aria-pressed={isSelected}
+                      disabled={isSubmitting}
+                      className={cn(
+                        "group w-full p-3.5 rounded-xl border-2 transition-all duration-200 disabled:opacity-60",
+                        isSelected
+                          ? "border-primary-500 bg-primary-50/90 dark:bg-primary-500/10 shadow-sm shadow-primary-500/10"
+                          : "border-surface-200 dark:border-surface-700 hover:border-primary-300 dark:hover:border-primary-700 hover:bg-surface-50 dark:hover:bg-surface-800/50",
+                        isAr ? "text-right" : "text-left",
                       )}
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-surface-900 dark:text-white truncate">
-                          {isAr
-                            ? type.nameAr || type.nameEn
-                            : type.nameEn || type.nameAr}
-                        </p>
-                      </div>
-                      {selectedTypeId === type.id && (
-                        <svg
-                          className="w-5 h-5 text-primary-500 flex-shrink-0"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          strokeWidth={2.5}
-                          stroke="currentColor"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M4.5 12.75l6 6 9-13.5"
+                    >
+                      <div className="flex items-center gap-3">
+                        {type.iconUrl && (
+                          <img
+                            src={type.iconUrl}
+                            alt={isAr ? type.nameAr : type.nameEn}
+                            className="w-8 h-8 rounded-lg object-cover flex-shrink-0"
                           />
-                        </svg>
-                      )}
-                    </div>
-                  </button>
-                ))}
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <p
+                            className={cn(
+                              "text-sm font-semibold truncate transition-colors",
+                              isSelected
+                                ? "text-primary-800 dark:text-primary-200"
+                                : "text-surface-900 dark:text-white",
+                            )}
+                          >
+                            {isAr
+                              ? type.nameAr || type.nameEn
+                              : type.nameEn || type.nameAr}
+                          </p>
+                        </div>
+
+                        {/* Modern circular selection badge */}
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 transition-all duration-200",
+                            isSelected
+                              ? "bg-gradient-to-br from-primary-500 to-primary-600 text-white shadow-sm shadow-primary-500/30 ring-4 ring-primary-500/15 scale-105"
+                              : "border-2 border-surface-300 dark:border-surface-600 bg-white dark:bg-surface-800/60 group-hover:border-primary-400 dark:group-hover:border-primary-500",
+                          )}
+                        >
+                          {isSelected && (
+                            <svg
+                              className="w-3.5 h-3.5 animate-scale-in"
+                              fill="none"
+                              viewBox="0 0 24 24"
+                              strokeWidth={3}
+                              stroke="currentColor"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                d="m4.5 12.75 6 6 9-13.5"
+                              />
+                            </svg>
+                          )}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Glassy Pagination Bar */}
@@ -1677,7 +1789,7 @@ const StoreTypeSelectionModal: React.FC<{
             <button
               type="button"
               onClick={onClose}
-              disabled={addStoreType.isPending}
+              disabled={isSubmitting}
               className="flex-1 px-4 py-3 rounded-xl text-sm font-semibold bg-surface-100 dark:bg-surface-800 text-surface-700 dark:text-surface-300 hover:bg-surface-200 dark:hover:bg-surface-700 active:scale-[0.98] transition-all duration-200 disabled:opacity-50"
             >
               {isAr ? "إلغاء" : "Cancel"}
@@ -1686,8 +1798,8 @@ const StoreTypeSelectionModal: React.FC<{
               type="submit"
               disabled={
                 !hasCategory ||
-                !selectedTypeId ||
-                addStoreType.isPending ||
+                selectedTypeIds.length === 0 ||
+                isSubmitting ||
                 typesLoading
               }
               className={cn(
@@ -1699,7 +1811,7 @@ const StoreTypeSelectionModal: React.FC<{
                 "flex items-center justify-center gap-2",
               )}
             >
-              {addStoreType.isPending ? (
+              {isSubmitting ? (
                 <>
                   <svg
                     className="w-4 h-4 animate-spin"
@@ -1722,6 +1834,12 @@ const StoreTypeSelectionModal: React.FC<{
                   </svg>
                   {isAr ? "جاري الحفظ..." : "Saving..."}
                 </>
+              ) : selectedTypeIds.length > 0 ? (
+                isAr ? (
+                  `تأكيد (${selectedTypeIds.length})`
+                ) : (
+                  `Confirm (${selectedTypeIds.length})`
+                )
               ) : isAr ? (
                 "تأكيد"
               ) : (
@@ -1911,7 +2029,7 @@ export const StoreLayout: React.FC = () => {
 
   return (
     <div
-      className="h-screen flex bg-surface-50 dark:bg-surface-950"
+      className="min-h-screen flex bg-surface-50 dark:bg-surface-950 overflow-x-clip"
       dir={isAr ? "rtl" : "ltr"}
     >
       <a
@@ -1928,13 +2046,13 @@ export const StoreLayout: React.FC = () => {
       />
       <div
         className={cn(
-          "flex-1 flex flex-col min-h-screen transition-all duration-300",
+          "flex-1 flex flex-col min-w-0 transition-all duration-300",
           collapsed ? "lg:ms-[72px]" : "lg:ms-64",
         )}
       >
         <Navbar onMenuClick={() => setMobileOpen(true)} />
-        <main id="main-content" className="flex-1">
-          <div className="p-3 sm:p-5 lg:p-8 max-w-[1600px] mx-auto">
+        <main id="main-content" className="flex-1 min-w-0">
+          <div className="p-3 sm:p-5 lg:p-8 max-w-[1600px] mx-auto min-w-0">
             <Suspense
               fallback={
                 <div className="flex items-center justify-center min-h-[400px]">

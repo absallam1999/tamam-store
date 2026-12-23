@@ -63,7 +63,9 @@ interface AuthContextValue {
   logout: () => void;
   sendOtp: (credentials: SendOtpCredentials) => Promise<OtpSentResponseDto>;
   verifyOtp: (credentials: VerifyOtpCredentials) => Promise<boolean>;
+
   getAccessToken: () => string | null;
+
   refreshToken: () => Promise<string | null>;
   error: string | null;
   clearError: () => void;
@@ -72,42 +74,15 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 // ═════════════════════════════════════════════════════════════════════
-// Storage keys + helpers
+// Storage
 // ═════════════════════════════════════════════════════════════════════
-
-const ACCESS_TOKEN_KEY = "store-access-token";
-const REFRESH_TOKEN_KEY = "store-refresh-token";
 const USER_DATA_KEY = "store-user-data";
 
-function getStoredTokens(): AuthTokens | null {
-  try {
-    const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY);
-    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
-    if (accessToken && refreshToken) return { accessToken, refreshToken };
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function storeTokens(tokens: AuthTokens): void {
-  try {
-    localStorage.setItem(ACCESS_TOKEN_KEY, tokens.accessToken);
-    localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refreshToken);
-  } catch {
-    /* storage disabled — session will not survive reload */
-  }
-}
-
-function clearTokens(): void {
-  try {
-    localStorage.removeItem(ACCESS_TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
-    localStorage.removeItem(USER_DATA_KEY);
-  } catch {
-    /* ignore */
-  }
-}
+const LEGACY_TOKEN_KEYS = [
+  "store-access-token",
+  "store-refresh-token",
+  "token",
+] as const;
 
 function getStoredUser(): StoreOwner | null {
   try {
@@ -122,6 +97,15 @@ function getStoredUser(): StoreOwner | null {
 function storeUser(user: StoreOwner): void {
   try {
     localStorage.setItem(USER_DATA_KEY, JSON.stringify(user));
+  } catch {
+    /* storage disabled */
+  }
+}
+
+function clearUserData(): void {
+  try {
+    localStorage.removeItem(USER_DATA_KEY);
+    LEGACY_TOKEN_KEYS.forEach((k) => localStorage.removeItem(k));
   } catch {
     /* ignore */
   }
@@ -167,23 +151,16 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const clearError = useCallback(() => setError(null), []);
 
-  const getAccessToken = useCallback(
-    (): string | null => getStoredTokens()?.accessToken ?? null,
-    [],
-  );
+  const getAccessToken = useCallback((): string | null => {
+    return null;
+  }, []);
 
   const refreshToken = useCallback(async (): Promise<string | null> => {
     try {
-      await apiClient.get(ENDPOINTS.STORE.PROFILE);
-      return getStoredTokens()?.accessToken ?? null;
-    } catch (err) {
-      if (
-        err instanceof ApiError &&
-        (err.status === 401 || err.status === 403)
-      ) {
-        return null;
-      }
-      return getStoredTokens()?.accessToken ?? null;
+      await apiClient.post(ENDPOINTS.AUTH.REFRESH_TOKEN);
+      return getStoredUser()?.id ?? "ok";
+    } catch {
+      return null;
     }
   }, []);
 
@@ -192,13 +169,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     let cancelled = false;
 
     const initSession = async () => {
-      const tokens = getStoredTokens();
       const storedUser = getStoredUser();
 
-      if (!tokens) {
+      if (!storedUser) {
         if (!cancelled) {
+          clearUserData();
           setUser(null);
-          clearTokens();
           setIsLoading(false);
         }
         return;
@@ -213,9 +189,10 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           err instanceof ApiError &&
           (err.status === 401 || err.status === 403)
         ) {
-          clearTokens();
+          clearUserData();
           setUser(null);
         } else {
+          // Network error
           setUser(storedUser);
         }
       } finally {
@@ -243,21 +220,17 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
             password: credentials.password,
             role: "StoreOwner",
           },
-          true,
+          true, // skipAuth
         );
 
         const roleError = rejectIfWrongRole(data);
         if (roleError) throw new Error(roleError);
 
-        if (!data.token || !data.refreshToken) {
-          throw new Error("لم يتم استلام رمز الوصول من الخادم");
+        if (!data.userId) {
+          throw new Error("لم يتم استلام بيانات المستخدم من الخادم");
         }
 
-        storeTokens({
-          accessToken: data.token,
-          refreshToken: data.refreshToken,
-        });
-
+        // Cookies are set by the server via Set-Cookie
         const newUser = mapAuthResponseToUser(data, credentials.phoneNumber);
         storeUser(newUser);
         setUser(newUser);
@@ -319,12 +292,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         const roleError = rejectIfWrongRole(data);
         if (roleError) throw new Error(roleError);
 
-        if (!data.token || !data.refreshToken) return false;
-
-        storeTokens({
-          accessToken: data.token,
-          refreshToken: data.refreshToken,
-        });
+        if (!data.userId) return false;
 
         const newUser = mapAuthResponseToUser(data, credentials.phoneNumber);
         storeUser(newUser);
@@ -351,7 +319,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         const { data } = await apiClient.post<OnboardingSubmissionResultDto>(
           ENDPOINTS.ONBOARDING.SUBMIT,
           credentials,
-          true, // public submission
+          true, // public submission — no auth needed
         );
         return data;
       } catch (err) {
@@ -371,7 +339,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   // ── LOGOUT ───────────────────────────────────────────────────────
   const logout = useCallback(() => {
     apiClient.post(ENDPOINTS.AUTH.LOGOUT).catch(() => undefined);
-    clearTokens();
+    clearUserData();
     setUser(null);
     setError(null);
   }, []);

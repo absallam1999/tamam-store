@@ -2,10 +2,15 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { storeApi } from "@/config/store.api";
 import { ApiError } from "@/lib/api-client";
 import type {
+  ChangeStoreAvailabilityDto,
+  CloseStoreDto,
   CreateStoreOpeningHourDto,
   DayOfWeek,
+  StoreAvailabilityResultDto,
+  StoreDeliverySettingsDto,
   StoreOpeningHourDto,
   StoreProfileDto,
+  UpdateStoreDeliverySettingsDto,
   UpdateStoreOpeningHourDto,
   UpdateStoreProfileDto,
 } from "@shared/types";
@@ -18,6 +23,10 @@ export const STORE_PROFILE_KEY = "storeProfile";
 export const STORE_OPENING_HOURS_KEY = [
   STORE_PROFILE_KEY,
   "openingHours",
+] as const;
+export const STORE_DELIVERY_SETTINGS_KEY = [
+  STORE_PROFILE_KEY,
+  "deliverySettings",
 ] as const;
 
 // ═════════════════════════════════════════════════════════════════════
@@ -46,10 +55,15 @@ const EMPTY_PROFILE: StoreProfileDto = {
   storeCategoryNameEn: "",
   isOpen: false,
   isBusy: false,
+  isFeatured: false,
+  availabilityState: "Closed",
+  isAcceptingNewOrders: false,
+  acceptanceTimeoutSeconds: 180,
+  maxConcurrentPreparations: 10,
+  deliverySettings: null,
   openingTime: "00:00:00",
   closingTime: "23:59:59",
   minimumOrderAmount: 0,
-  deliveryFee: 0,
   estimatedPreparationMinutes: 15,
   rating: 0,
   verificationStatus: "Pending",
@@ -89,8 +103,6 @@ export function useUpdateStoreProfile() {
 
   return useMutation<StoreProfileDto, Error, UpdateStoreProfileInput>({
     mutationFn: (input) => {
-      // Strip the legacy field so the wire payload matches the documented
-      // UpdateStoreProfileDto schema exactly.
       const { cancelBeforeMinutes: _legacy, ...dto } = input;
       void _legacy;
       return storeApi.profile.update(dto);
@@ -113,7 +125,115 @@ export function useToggleStoreOpen() {
   });
 }
 
-/** Two-step: POST /api/files/upload?category=store-logos → PUT /api/store/profile/logo */
+/** PATCH /api/store/profile/busy — body { isBusy } */
+export function useToggleStoreBusy() {
+  const queryClient = useQueryClient();
+
+  return useMutation<StoreProfileDto, Error, boolean>({
+    mutationFn: (isBusy) => storeApi.profile.toggleBusy(isBusy),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<StoreProfileDto>([STORE_PROFILE_KEY], updated);
+    },
+  });
+}
+
+/** PUT /api/store/availability */
+export function useSetStoreAvailability() {
+  const queryClient = useQueryClient();
+
+  return useMutation<
+    StoreAvailabilityResultDto,
+    Error,
+    ChangeStoreAvailabilityDto
+  >({
+    mutationFn: (dto) => storeApi.profile.setAvailability(dto),
+    onSuccess: (result) => {
+      queryClient.setQueryData<StoreProfileDto>([STORE_PROFILE_KEY], (prev) =>
+        prev
+          ? {
+              ...prev,
+              availabilityState: result.currentState,
+              isAcceptingNewOrders: result.isAcceptingNewOrders,
+              isOpen:
+                result.currentState !== "Closed" &&
+                result.currentState !== "Unavailable",
+              isBusy: result.currentState === "Busy",
+            }
+          : prev,
+      );
+      queryClient.invalidateQueries({ queryKey: [STORE_PROFILE_KEY] });
+    },
+  });
+}
+
+/** POST /api/store/close */
+export function useCloseStore() {
+  const queryClient = useQueryClient();
+
+  return useMutation<StoreAvailabilityResultDto, Error, CloseStoreDto | void>({
+    mutationFn: (dto) => storeApi.profile.close(dto ?? {}),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [STORE_PROFILE_KEY] });
+    },
+  });
+}
+
+/** POST /api/store/reopen */
+export function useReopenStore() {
+  const queryClient = useQueryClient();
+
+  return useMutation<StoreAvailabilityResultDto, Error, void>({
+    mutationFn: () => storeApi.profile.reopen(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [STORE_PROFILE_KEY] });
+    },
+  });
+}
+
+export function useSetAcceptsScheduledOrders() {
+  const queryClient = useQueryClient();
+
+  return useMutation<StoreProfileDto, Error, boolean>({
+    mutationFn: (accepts) =>
+      storeApi.profile.setAcceptsScheduledOrders(accepts),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<StoreProfileDto>([STORE_PROFILE_KEY], updated);
+    },
+  });
+}
+/** GET /api/store/delivery-settings */
+export function useStoreDeliverySettings() {
+  return useQuery<StoreDeliverySettingsDto>({
+    queryKey: STORE_DELIVERY_SETTINGS_KEY,
+    queryFn: () => storeApi.profile.getDeliverySettings(),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/** PUT /api/store/delivery-settings */
+export function useUpdateStoreDeliverySettings() {
+  const queryClient = useQueryClient();
+
+  return useMutation<
+    StoreDeliverySettingsDto,
+    Error,
+    UpdateStoreDeliverySettingsDto
+  >({
+    mutationFn: (dto) => storeApi.profile.updateDeliverySettings(dto),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<StoreDeliverySettingsDto>(
+        STORE_DELIVERY_SETTINGS_KEY,
+        updated,
+      );
+      queryClient.setQueryData<StoreProfileDto>([STORE_PROFILE_KEY], (prev) =>
+        prev ? { ...prev, deliverySettings: updated } : prev,
+      );
+    },
+  });
+}
+
+/** Two-step: POST /api/media/upload?category=StoreLogo → PUT /api/store/profile/logo */
 export function useUpdateLogo() {
   const queryClient = useQueryClient();
 
@@ -125,7 +245,7 @@ export function useUpdateLogo() {
   });
 }
 
-/** Two-step: POST /api/files/upload?category=store-covers → PUT /api/store/profile/cover */
+/** Two-step: POST /api/media/upload?category=StoreCover → PUT /api/store/profile/cover */
 export function useUpdateCover() {
   const queryClient = useQueryClient();
 
@@ -141,7 +261,6 @@ export function useUpdateCover() {
 // OPENING HOURS — nested under the profile cache
 // ═════════════════════════════════════════════════════════════════════
 
-/** Lowercase day keys used by the UI. */
 export const DAY_KEYS = [
   "sunday",
   "monday",
@@ -154,30 +273,20 @@ export const DAY_KEYS = [
 
 export type DayKey = (typeof DAY_KEYS)[number];
 
-/** "sunday" → "Sunday" (for the API). */
 export function toApiDay(day: string): DayOfWeek {
   const lower = day.toLowerCase();
   return (lower.charAt(0).toUpperCase() + lower.slice(1)) as DayOfWeek;
 }
 
-/** "Sunday" → "sunday" (for the UI). */
 export function fromApiDay(day: string): DayKey {
   return day.toLowerCase() as DayKey;
 }
 
-/**
- * Normalize an `<input type="time">` value ("HH:mm") into a TimeSpan
- * string ("HH:mm:ss") that the server expects. Passes through anything
- * already in "HH:mm:ss" format.
- */
 export function toTimeSpan(value: string): string {
   if (!value) return value;
   return value.length === 5 ? `${value}:00` : value;
 }
 
-/**
- * The shape accepted by `useSaveStoreOpeningHour`
- */
 export interface SaveOpeningHourInput {
   id?: string;
   dayOfWeek: string;
@@ -186,9 +295,7 @@ export interface SaveOpeningHourInput {
   isActive: boolean;
 }
 
-/**
- * GET /api/store/opening-hours
- */
+/** GET /api/store/opening-hours */
 export function useStoreOpeningHours() {
   return useQuery<StoreOpeningHourDto[]>({
     queryKey: STORE_OPENING_HOURS_KEY,
@@ -205,9 +312,7 @@ export function useStoreOpeningHours() {
   });
 }
 
-/**
- * Upsert one opening hour
- */
+/** Upsert one opening hour */
 export function useSaveStoreOpeningHour() {
   const queryClient = useQueryClient();
 
@@ -243,7 +348,6 @@ export function useSaveStoreOpeningHour() {
           return [...prev, saved];
         },
       );
-      // Reconcile with the server (picks up any backend-side normalization).
       queryClient.invalidateQueries({ queryKey: STORE_OPENING_HOURS_KEY });
     },
   });
@@ -254,7 +358,7 @@ export function useDeleteStoreOpeningHour() {
   const queryClient = useQueryClient();
 
   return useMutation<void, Error, string>({
-    mutationFn: (id) => storeApi.openingHours.remove(id).then((r) => r.data),
+    mutationFn: (id) => storeApi.openingHours.remove(id).then(() => undefined),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: STORE_OPENING_HOURS_KEY });
     },

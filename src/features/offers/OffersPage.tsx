@@ -7,11 +7,17 @@ import {
   useCreateGroupDeal,
   useDeleteGroupDeal,
   useToggleGroupDeal,
+  useProductOptionsForDeal,
+  validateProductOptionsSelection,
   type CreateGroupDealDto,
   type GroupDealDto,
 } from "@shared/hooks/useStoreOffers";
 import { useStoreProducts } from "@shared/hooks/useStoreProducts";
-import type { DiscountType } from "@shared/types";
+import type {
+  DiscountType,
+  ProductOptionDto,
+  ProductOptionValueDto,
+} from "@shared/types";
 
 // ============================================================
 // Constants
@@ -25,6 +31,13 @@ const MAX_PERCENTAGE = 100;
 const MAX_FIXED_AMOUNT = 10_000;
 
 type FilterKey = "all" | "active" | "expired";
+
+interface SelectedDealItem {
+  productId: string;
+  quantity: number;
+  productOptionValueIds: string[];
+  selectedOptionLabels: string[];
+}
 
 // ============================================================
 // Translations
@@ -69,6 +82,17 @@ const t = {
   save: { ar: "حفظ العرض", en: "Save Offer" },
   cancel: { ar: "إلغاء", en: "Cancel" },
   optional: { ar: "اختياري", en: "Optional" },
+  required: { ar: "إلزامي", en: "Required" },
+  multipleAllowed: { ar: "اختيار متعدد", en: "Multi-select" },
+  productOptions: { ar: "خيارات المنتج", en: "Product Options" },
+  loadingOptions: {
+    ar: "جاري تحميل خيارات المنتج...",
+    en: "Loading product options...",
+  },
+  missingRequiredOptionsError: {
+    ar: "يرجى تحديد الخيارات الإلزامية:",
+    en: "Please select required options:",
+  },
   requiredMinTwoUnits: {
     ar: "مطلوب · على الأقل وحدتان",
     en: "Required · at least 2 units",
@@ -153,12 +177,24 @@ const t = {
 // ============================================================
 
 const getDealDisplayName = (deal: GroupDealDto, isAr: boolean): string =>
-  (isAr ? deal.nameAr : deal.nameEn) ?? "";
+  (isAr ? deal.nameAr : deal.nameEn) || deal.nameEn || deal.nameAr || "";
 
 const getDealDisplayDescription = (
   deal: GroupDealDto,
   isAr: boolean,
-): string | undefined => (isAr ? deal.descriptionAr : deal.descriptionEn);
+): string | undefined =>
+  (isAr ? deal.descriptionAr : deal.descriptionEn) ||
+  deal.descriptionEn ||
+  deal.descriptionAr;
+
+const getOptionName = (opt: ProductOptionDto, isAr: boolean): string =>
+  (isAr ? opt.nameAr : opt.nameEn) || opt.nameEn || opt.nameAr || "";
+
+const getOptionValueName = (
+  val: ProductOptionValueDto,
+  isAr: boolean,
+): string =>
+  (isAr ? val.nameAr : val.nameEn) || val.nameEn || val.nameAr || "";
 
 const getDaysLeft = (validTo: string): number => {
   const now = new Date();
@@ -193,7 +229,7 @@ const formatDiscountBadge = (deal: GroupDealDto, isAr: boolean): string => {
     case "FixedAmount":
       return isAr ? `${deal.discountValue} ج.م` : `${deal.discountValue} EGP`;
     case "BuyOneGetOne":
-      return isAr ? "1+1" : "1+1";
+      return "1+1";
     default:
       return `${deal.discountValue}`;
   }
@@ -237,20 +273,65 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
     new Date().toISOString().split("T")[0],
   );
   const [validTo, setValidTo] = useState("");
-  const [items, setItems] = useState<{ productId: string; quantity: number }[]>(
-    [],
-  );
+  const [items, setItems] = useState<SelectedDealItem[]>([]);
   const [selectedProductId, setSelectedProductId] = useState("");
+  const [selectedOptionValueIds, setSelectedOptionValueIds] = useState<
+    string[]
+  >([]);
+  const [missingOptionIds, setMissingOptionIds] = useState<string[]>([]);
   const [newQuantity, setNewQuantity] = useState("1");
 
   // Products — PagedResult
-  const { data: productsPage, isLoading: productsLoading } = useStoreProducts(
-    undefined,
-    1,
-    100,
-  );
+  const { data: productsPage, isLoading: productsLoading } = useStoreProducts({
+    pageIndex: 1,
+    pageSize: 100,
+  });
   const products = productsPage?.items ?? [];
   const hasProducts = products.length > 0;
+
+  // Full product detail (including options & option values) for the active picker selection
+  const {
+    data: selectedProductDetail,
+    isLoading: productOptionsLoading,
+  } = useProductOptionsForDeal(selectedProductId || undefined);
+
+  const sortedProductOptions = useMemo(() => {
+    const opts = selectedProductDetail?.options ?? [];
+    return [...opts].sort((a, b) => a.displayOrder - b.displayOrder);
+  }, [selectedProductDetail]);
+
+  // Initialize default option values once whenever a product's options finish loading
+  const initializedOptionsForProductRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selectedProductId) {
+      initializedOptionsForProductRef.current = null;
+      setSelectedOptionValueIds([]);
+      setMissingOptionIds([]);
+      return;
+    }
+
+    if (
+      selectedProductDetail &&
+      selectedProductDetail.id === selectedProductId &&
+      initializedOptionsForProductRef.current !== selectedProductId
+    ) {
+      initializedOptionsForProductRef.current = selectedProductId;
+      const defaults: string[] = [];
+      for (const opt of selectedProductDetail.options ?? []) {
+        const sortedValues = [...(opt.values ?? [])].sort(
+          (a, b) => a.displayOrder - b.displayOrder,
+        );
+        const defaultVals = sortedValues.filter((v) => v.isDefault);
+        if (opt.isMultiple) {
+          defaults.push(...defaultVals.map((v) => v.id));
+        } else if (defaultVals.length > 0) {
+          defaults.push(defaultVals[0].id);
+        }
+      }
+      setSelectedOptionValueIds(defaults);
+      setMissingOptionIds([]);
+    }
+  }, [selectedProductId, selectedProductDetail]);
 
   // ── Derived ──────────────────────────────────────────────
   const totalUnits = items.reduce((sum, it) => sum + it.quantity, 0);
@@ -276,8 +357,6 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
     Number(maxUsageCount) >= 1;
 
   // ── Reset discount value only when the cap would invalidate it ──
-  // (Previous behaviour wiped the value on every type switch — including
-  //  the initial mount — which felt like "my input keeps clearing".)
   const prevTypeRef = useRef<DiscountType | null>(null);
   useEffect(() => {
     const prev = prevTypeRef.current;
@@ -302,12 +381,48 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
 
   if (!isOpen) return null;
 
+  // ── Option selection handlers ────────────────────────────
+  const handleSelectProductChange = (productId: string) => {
+    initializedOptionsForProductRef.current = null;
+    setSelectedProductId(productId);
+    setSelectedOptionValueIds([]);
+    setMissingOptionIds([]);
+  };
+
+  const handleToggleOptionValue = (
+    option: ProductOptionDto,
+    valueId: string,
+  ) => {
+    setMissingOptionIds((prev) => prev.filter((id) => id !== option.id));
+
+    setSelectedOptionValueIds((prev) => {
+      const isSelected = prev.includes(valueId);
+      if (option.isMultiple) {
+        return isSelected
+          ? prev.filter((id) => id !== valueId)
+          : [...prev, valueId];
+      }
+
+      // Single selection: clear all other value IDs belonging to this option group
+      const groupValueIds = new Set((option.values ?? []).map((v) => v.id));
+      const withoutGroup = prev.filter((id) => !groupValueIds.has(id));
+
+      // Allow deselecting an optional single-choice option by clicking it again
+      if (isSelected && !option.isRequired) {
+        return withoutGroup;
+      }
+      return [...withoutGroup, valueId];
+    });
+  };
+
   // ── Item handlers ────────────────────────────────────────
   const handleAddItem = () => {
     if (!selectedProductId) {
       toast.error(lang(t.selectProductRequired));
       return;
     }
+    if (productOptionsLoading) return;
+
     const qty = parseInt(newQuantity, 10) || 1;
     if (qty < 1) {
       toast.error(
@@ -319,8 +434,45 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
       toast.error(lang(t.productAlreadyAdded));
       return;
     }
-    setItems([...items, { productId: selectedProductId, quantity: qty }]);
-    setSelectedProductId("");
+
+    if (selectedProductDetail) {
+      const { valid, missingRequiredOptions } = validateProductOptionsSelection(
+        selectedProductDetail,
+        selectedOptionValueIds,
+      );
+      if (!valid) {
+        setMissingOptionIds(missingRequiredOptions.map((o) => o.id));
+        const missingNames = missingRequiredOptions
+          .map((o) => getOptionName(o, isAr))
+          .join("، ");
+        toast.error(`${lang(t.missingRequiredOptionsError)} ${missingNames}`);
+        return;
+      }
+    }
+
+    const selectedSet = new Set(selectedOptionValueIds);
+    const selectedOptionLabels: string[] = [];
+    for (const opt of sortedProductOptions) {
+      const sortedVals = [...(opt.values ?? [])].sort(
+        (a, b) => a.displayOrder - b.displayOrder,
+      );
+      for (const val of sortedVals) {
+        if (selectedSet.has(val.id)) {
+          selectedOptionLabels.push(getOptionValueName(val, isAr));
+        }
+      }
+    }
+
+    setItems((prev) => [
+      ...prev,
+      {
+        productId: selectedProductId,
+        quantity: qty,
+        productOptionValueIds: [...selectedOptionValueIds],
+        selectedOptionLabels,
+      },
+    ]);
+    handleSelectProductChange("");
     setNewQuantity("1");
   };
 
@@ -335,7 +487,7 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
   };
 
   const handleRemoveItem = (index: number) => {
-    setItems(items.filter((_, i) => i !== index));
+    setItems((prev) => prev.filter((_, i) => i !== index));
   };
 
   // ── Submit ───────────────────────────────────────────────
@@ -393,7 +545,14 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
       validFrom: new Date(validFrom).toISOString(),
       validTo: new Date(validTo).toISOString(),
       maxUsageCount: parsedUsage,
-      items,
+      items: items.map((it) => ({
+        productId: it.productId,
+        quantity: it.quantity,
+        productOptionValueIds:
+          it.productOptionValueIds.length > 0
+            ? it.productOptionValueIds
+            : undefined,
+      })),
     };
 
     onSave(dto);
@@ -435,6 +594,7 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             disabled={isSubmitting}
             className="p-2 rounded-xl text-surface-400 hover:text-surface-600 dark:hover:text-surface-300 hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors disabled:opacity-50"
@@ -523,8 +683,7 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
             </div>
           </div>
 
-          {/* Discount type — only Percentage + FixedAmount (BuyOneGetOne
-              isn't created from this page) */}
+          {/* Discount type */}
           <div>
             <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400 mb-1.5">
               {lang(t.discountType)}
@@ -581,11 +740,6 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
                   placeholder={lang(t.discountPlaceholder)}
                   required
                   type="number"
-                  /* Percentage: integer 1-100
-                     FixedAmount: decimal 0.01-10,000
-                     `min` MUST be congruent with `step` per HTML5 —
-                     otherwise every integer value in the range fails
-                     native validation. */
                   min={discountType === "Percentage" ? "1" : "0.01"}
                   max={discountCap}
                   step={discountType === "Percentage" ? "1" : "0.01"}
@@ -655,7 +809,7 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
             </div>
           </div>
 
-          {/* Items */}
+          {/* Items + Product Option Values */}
           <div>
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <label className="block text-xs font-semibold text-surface-600 dark:text-surface-400">
@@ -691,7 +845,7 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
               <div className="flex-1 min-w-0">
                 <select
                   value={selectedProductId}
-                  onChange={(e) => setSelectedProductId(e.target.value)}
+                  onChange={(e) => handleSelectProductChange(e.target.value)}
                   className={cn(inputClasses, "cursor-pointer")}
                   dir={isAr ? "rtl" : "ltr"}
                   disabled={productsLoading || !hasProducts}
@@ -724,7 +878,7 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
                 <button
                   type="button"
                   onClick={handleAddItem}
-                  disabled={!selectedProductId}
+                  disabled={!selectedProductId || productOptionsLoading}
                   className={cn(
                     "px-4 py-2 rounded-xl text-sm font-medium transition-all",
                     "bg-primary-600 text-white hover:bg-primary-700 active:scale-95",
@@ -750,6 +904,123 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
               </div>
             </div>
 
+            {/* Product Option Values Picker */}
+            {selectedProductId && (
+              <div className="mt-3">
+                {productOptionsLoading ? (
+                  <div className="p-3 rounded-xl bg-surface-50 dark:bg-surface-800/50 border border-surface-200 dark:border-surface-700 flex items-center gap-2 text-xs text-surface-500 dark:text-surface-400">
+                    <svg
+                      className="w-4 h-4 animate-spin text-primary-500"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                    >
+                      <circle
+                        className="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="10"
+                        stroke="currentColor"
+                        strokeWidth="4"
+                      />
+                      <path
+                        className="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                      />
+                    </svg>
+                    <span>{lang(t.loadingOptions)}</span>
+                  </div>
+                ) : (
+                  sortedProductOptions.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-surface-50 dark:bg-surface-800/50 border border-surface-200 dark:border-surface-700 space-y-3">
+                      <p className="text-[11px] font-semibold text-surface-500 dark:text-surface-400 uppercase tracking-wide">
+                        {lang(t.productOptions)}
+                      </p>
+                      {sortedProductOptions.map((opt) => {
+                        const isMissing = missingOptionIds.includes(opt.id);
+                        const sortedVals = [...(opt.values ?? [])].sort(
+                          (a, b) => a.displayOrder - b.displayOrder,
+                        );
+                        return (
+                          <div
+                            key={opt.id}
+                            className={cn(
+                              "p-2.5 rounded-xl border transition-colors",
+                              isMissing
+                                ? "border-error-400 bg-error-50/50 dark:border-error-500/60 dark:bg-error-500/10"
+                                : "border-surface-200/80 dark:border-surface-700/80 bg-white dark:bg-surface-900/60",
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <span className="text-xs font-semibold text-surface-800 dark:text-surface-200">
+                                {getOptionName(opt, isAr)}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {opt.isMultiple && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-100 dark:bg-surface-800 text-surface-500 dark:text-surface-400">
+                                    {lang(t.multipleAllowed)}
+                                  </span>
+                                )}
+                                <span
+                                  className={cn(
+                                    "text-[10px] font-medium px-1.5 py-0.5 rounded",
+                                    opt.isRequired
+                                      ? "bg-warning-50 text-warning-700 dark:bg-warning-500/10 dark:text-warning-400"
+                                      : "bg-surface-100 text-surface-500 dark:bg-surface-800 dark:text-surface-400",
+                                  )}
+                                >
+                                  {opt.isRequired
+                                    ? lang(t.required)
+                                    : lang(t.optional)}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {sortedVals.map((val) => {
+                                const isSelected =
+                                  selectedOptionValueIds.includes(val.id);
+                                return (
+                                  <button
+                                    key={val.id}
+                                    type="button"
+                                    onClick={() =>
+                                      handleToggleOptionValue(opt, val.id)
+                                    }
+                                    aria-pressed={isSelected}
+                                    className={cn(
+                                      "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-all",
+                                      isSelected
+                                        ? "bg-primary-600 text-white border-primary-600 shadow-sm"
+                                        : "bg-surface-50 dark:bg-surface-800 text-surface-700 dark:text-surface-300 border-surface-200 dark:border-surface-700 hover:border-primary-400 dark:hover:border-primary-500",
+                                    )}
+                                  >
+                                    <span>{getOptionValueName(val, isAr)}</span>
+                                    {val.additionalPrice > 0 && (
+                                      <span
+                                        className={cn(
+                                          "text-[10px] tabular-nums",
+                                          isSelected
+                                            ? "text-white/85"
+                                            : "text-surface-400 dark:text-surface-500",
+                                        )}
+                                      >
+                                        +{val.additionalPrice}{" "}
+                                        {lang(t.fixedUnit)}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+
             {items.length > 0 ? (
               <div className="mt-3 p-3 bg-surface-50 dark:bg-surface-800/50 rounded-xl border border-surface-200 dark:border-surface-700">
                 <div className="flex flex-wrap gap-2">
@@ -764,18 +1035,25 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
                       : item.productId;
                     return (
                       <div
-                        key={idx}
+                        key={item.productId}
                         className={cn(
-                          "inline-flex items-center gap-1.5 px-2 py-1 rounded-full",
+                          "inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl",
                           "bg-white dark:bg-surface-800",
                           "border border-surface-200 dark:border-surface-700",
-                          "shadow-sm animate-fade-in",
+                          "shadow-sm animate-fade-in max-w-full",
                         )}
                       >
-                        <span className="text-xs font-medium text-surface-900 dark:text-white max-w-[120px] truncate">
-                          {productName}
-                        </span>
-                        <div className="flex items-center gap-0.5">
+                        <div className="min-w-0">
+                          <span className="block text-xs font-medium text-surface-900 dark:text-white max-w-[160px] truncate">
+                            {productName}
+                          </span>
+                          {item.selectedOptionLabels.length > 0 && (
+                            <span className="block text-[10px] text-primary-600 dark:text-primary-400 max-w-[180px] truncate">
+                              {item.selectedOptionLabels.join(" · ")}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-0.5 flex-shrink-0">
                           <button
                             type="button"
                             onClick={() => handleAdjustQuantity(idx, -1)}
@@ -828,10 +1106,8 @@ const GroupDealForm: React.FC<GroupDealFormProps> = ({
                         <button
                           type="button"
                           onClick={() => handleRemoveItem(idx)}
-                          className="p-0.5 rounded-full text-surface-400 hover:text-error-600 hover:bg-error-50 dark:hover:bg-error-500/10"
-                          aria-label={
-                            isAr ? "إزالة المنتج" : "Remove product"
-                          }
+                          className="p-0.5 rounded-full text-surface-400 hover:text-error-600 hover:bg-error-50 dark:hover:bg-error-500/10 flex-shrink-0"
+                          aria-label={isAr ? "إزالة المنتج" : "Remove product"}
                         >
                           <svg
                             className="w-3 h-3"
@@ -1269,6 +1545,53 @@ export const OffersPage: React.FC = () => {
                         {displayDescription}
                       </p>
                     )}
+
+                    {/* Included products & selected options */}
+                    {deal.products && deal.products.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {deal.products.map((prod) => {
+                          const prodName =
+                            (isAr ? prod.productNameAr : prod.productNameEn) ||
+                            prod.productNameEn ||
+                            prod.productNameAr ||
+                            prod.productId;
+                          const optionTexts = (prod.selectedOptions ?? [])
+                            .map((o) => {
+                              const valName =
+                                (isAr ? o.valueNameAr : o.valueNameEn) ||
+                                o.valueNameEn ||
+                                o.valueNameAr ||
+                                "";
+                              const optName =
+                                (isAr ? o.optionNameAr : o.optionNameEn) ||
+                                o.optionNameEn ||
+                                o.optionNameAr ||
+                                "";
+                              return optName && valName
+                                ? `${optName}: ${valName}`
+                                : valName || optName;
+                            })
+                            .filter(Boolean);
+
+                          return (
+                            <span
+                              key={prod.productId}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] bg-surface-100 dark:bg-surface-800 text-surface-700 dark:text-surface-300 border border-surface-200/80 dark:border-surface-700"
+                            >
+                              <span className="font-medium">
+                                {prodName} × {prod.quantity}
+                              </span>
+                              {optionTexts.length > 0 && (
+                                <span className="text-[10px] text-primary-600 dark:text-primary-400">
+                                  ({optionTexts.join("، ")})
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-surface-500 dark:text-surface-400">
                       <span>
                         {lang(t.usage)}: {deal.currentUsageCount ?? 0} /{" "}

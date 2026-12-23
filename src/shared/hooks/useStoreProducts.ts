@@ -1,16 +1,17 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { storeApi } from "@/config/store.api";
 import type {
-  ProductDto,
   CreateProductDto,
-  UpdateProductDto,
-  ProductOptionDto,
-  ProductOptionValueDto,
   CreateProductOptionDto,
   CreateProductOptionValueDto,
+  PagedResult,
+  ProductDto,
+  ProductOptionDto,
+  ProductOptionValueDto,
+  UpdateProductDto,
   UpdateProductOptionDto,
   UpdateProductOptionValueDto,
-  PagedResult,
+  UpsertProductHandlingProfileDto,
 } from "@shared/types";
 
 // ═════════════════════════════════════════════════════════════════════
@@ -18,17 +19,22 @@ import type {
 // ═════════════════════════════════════════════════════════════════════
 export const PRODUCTS_KEY = "storeProducts";
 
+export interface StoreProductsFilter {
+  menuCategoryId?: string;
+  isAvailable?: boolean;
+  isFeatured?: boolean;
+  search?: string;
+  sortBy?: string;
+  pageIndex?: number;
+  pageSize?: number;
+  enabled?: boolean;
+}
+
 export const productKeys = {
   all: [PRODUCTS_KEY] as const,
-  list: (filter?: {
-    menuCategoryId?: string;
-    isAvailable?: boolean;
-    isFeatured?: boolean;
-    search?: string;
-    sortBy?: string;
-    pageIndex?: number;
-    pageSize?: number;
-  }) => [PRODUCTS_KEY, "list", filter ?? null] as const,
+  lists: () => [PRODUCTS_KEY, "list"] as const,
+  list: (filter?: StoreProductsFilter) =>
+    [PRODUCTS_KEY, "list", filter ?? null] as const,
   detail: (productId: string) => [PRODUCTS_KEY, "detail", productId] as const,
   options: (productId: string) =>
     [PRODUCTS_KEY, "detail", productId, "options"] as const,
@@ -39,14 +45,30 @@ export const productKeys = {
 // ═════════════════════════════════════════════════════════════════════
 
 export function useStoreProducts(
-  menuCategoryId?: string,
+  menuCategoryIdOrFilter?: string | StoreProductsFilter,
   pageIndex = 1,
   pageSize = 50,
 ) {
+  const filter: StoreProductsFilter =
+    typeof menuCategoryIdOrFilter === "object" &&
+    menuCategoryIdOrFilter !== null
+      ? {
+          pageIndex: menuCategoryIdOrFilter.pageIndex ?? 1,
+          pageSize: menuCategoryIdOrFilter.pageSize ?? 50,
+          ...menuCategoryIdOrFilter,
+        }
+      : {
+          menuCategoryId: menuCategoryIdOrFilter,
+          pageIndex,
+          pageSize,
+        };
+
+  const { enabled = true, ...apiFilter } = filter;
+
   return useQuery<PagedResult<ProductDto>>({
-    queryKey: productKeys.list({ menuCategoryId, pageIndex, pageSize }),
-    queryFn: () =>
-      storeApi.products.list({ menuCategoryId, pageIndex, pageSize }),
+    queryKey: productKeys.list(apiFilter),
+    queryFn: () => storeApi.products.list(apiFilter),
+    enabled,
     staleTime: 60_000,
   });
 }
@@ -79,9 +101,6 @@ export function useCreateProduct() {
   });
 }
 
-/**
- * Update
- */
 export function useUpdateProduct() {
   const queryClient = useQueryClient();
 
@@ -119,7 +138,7 @@ export function useDeleteProduct() {
 }
 
 // ═════════════════════════════════════════════════════════════════════
-// Products — availability (PATCH with explicit state)
+// Products — availability / featured / discount / handling profile
 // ═════════════════════════════════════════════════════════════════════
 
 export function useSetProductAvailability() {
@@ -137,9 +156,8 @@ export function useSetProductAvailability() {
         productKeys.detail(variables.productId),
         updated,
       );
-      // Patch the list cache in place — no refetch.
-      queryClient.setQueryData<PagedResult<ProductDto>>(
-        productKeys.list(),
+      queryClient.setQueriesData<PagedResult<ProductDto>>(
+        { queryKey: productKeys.lists() },
         (prev) =>
           prev
             ? {
@@ -154,9 +172,6 @@ export function useSetProductAvailability() {
   });
 }
 
-/**
- * Featured
- */
 export function useSetProductFeatured() {
   const queryClient = useQueryClient();
 
@@ -172,8 +187,8 @@ export function useSetProductFeatured() {
         productKeys.detail(variables.productId),
         updated,
       );
-      queryClient.setQueryData<PagedResult<ProductDto>>(
-        productKeys.list(),
+      queryClient.setQueriesData<PagedResult<ProductDto>>(
+        { queryKey: productKeys.lists() },
         (prev) =>
           prev
             ? {
@@ -188,9 +203,6 @@ export function useSetProductFeatured() {
   });
 }
 
-/**
- * Discount
- */
 export function useSetProductDiscount() {
   const queryClient = useQueryClient();
 
@@ -206,14 +218,73 @@ export function useSetProductDiscount() {
         productKeys.detail(variables.productId),
         updated,
       );
-      queryClient.setQueryData<PagedResult<ProductDto>>(
-        productKeys.list(),
+      queryClient.setQueriesData<PagedResult<ProductDto>>(
+        { queryKey: productKeys.lists() },
         (prev) =>
           prev
             ? {
                 ...prev,
                 items: prev.items.map((p) =>
                   p.id === variables.productId ? updated : p,
+                ),
+              }
+            : prev,
+      );
+    },
+  });
+}
+
+export function useClearProductDiscount() {
+  const queryClient = useQueryClient();
+
+  return useMutation<ProductDto, Error, string>({
+    mutationFn: (productId) => storeApi.products.clearDiscount(productId),
+    onSuccess: (updated, productId) => {
+      queryClient.setQueryData(productKeys.detail(productId), updated);
+      queryClient.setQueriesData<PagedResult<ProductDto>>(
+        { queryKey: productKeys.lists() },
+        (prev) =>
+          prev
+            ? {
+                ...prev,
+                items: prev.items.map((p) =>
+                  p.id === productId ? updated : p,
+                ),
+              }
+            : prev,
+      );
+    },
+  });
+}
+
+/**
+ * PUT /api/store/products/{id}/handling-profile
+ */
+export function useUpsertProductHandlingProfile() {
+  const queryClient = useQueryClient();
+
+  return useMutation<
+    UpsertProductHandlingProfileDto,
+    Error,
+    { productId: string; dto: UpsertProductHandlingProfileDto }
+  >({
+    mutationFn: ({ productId, dto }) =>
+      storeApi.products.upsertHandlingProfile(productId, dto),
+    onSuccess: (savedProfile, variables) => {
+      queryClient.setQueryData<ProductDto>(
+        productKeys.detail(variables.productId),
+        (prev) => (prev ? { ...prev, handlingProfile: savedProfile } : prev),
+      );
+      queryClient.setQueriesData<PagedResult<ProductDto>>(
+        { queryKey: productKeys.lists() },
+        (prev) =>
+          prev
+            ? {
+                ...prev,
+                items: prev.items.map((p) =>
+                  p.id === variables.productId
+                    ? { ...p, handlingProfile: savedProfile }
+                    : p,
                 ),
               }
             : prev,
@@ -235,9 +306,6 @@ export function useProductOptions(productId: string | undefined) {
   });
 }
 
-/**
- * Create option
- */
 export function useCreateProductOption() {
   const queryClient = useQueryClient();
 
@@ -249,7 +317,6 @@ export function useCreateProductOption() {
     mutationFn: ({ productId, dto }) =>
       storeApi.productOptions.create(productId, dto),
     onSuccess: (_data, variables) => {
-      // Options cache for this product + parent product detail are now stale
       queryClient.invalidateQueries({
         queryKey: productKeys.options(variables.productId),
       });
@@ -284,7 +351,6 @@ export function useDeleteProductOption() {
       await storeApi.productOptions.remove(optionId);
     },
     onSuccess: () => {
-      // Option subtree lives inside a product — invalidate to refetch
       queryClient.invalidateQueries({ queryKey: [PRODUCTS_KEY] });
     },
   });
@@ -294,9 +360,6 @@ export function useDeleteProductOption() {
 // Product Option Values
 // ═════════════════════════════════════════════════════════════════════
 
-/**
- * Create value
- */
 export function useCreateProductOptionValue() {
   const queryClient = useQueryClient();
 
